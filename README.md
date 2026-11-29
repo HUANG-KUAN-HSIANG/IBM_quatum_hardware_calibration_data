@@ -102,9 +102,13 @@ Requires Python 3.10 or newer.
 
 ## Dashboard
 
-An interactive dashboard to explore the calibration data of the three chips.
+An interactive dashboard to explore the calibration data of the three chips. It opens on an overview of all three backends; click your way down to one backend, then to one qubit.
 
-![Dashboard screenshot](figures/dashboard.png)
+![Dashboard: overview](figures/dashboard.png)
+
+| Backend view | Qubit view |
+| :---: | :---: |
+| ![Dashboard: backend view](figures/dashboard_backend.png) | ![Dashboard: qubit view](figures/dashboard_qubit.png) |
 
 ### What the data is
 
@@ -126,19 +130,26 @@ An interactive dashboard to explore the calibration data of the three chips.
 ```bash
 ./run.sh dashboard
 ```
-Then open `http://127.0.0.1:8050` in a browser. Stop it with `Ctrl+C`.
+Then open the URL it prints (normally `http://127.0.0.1:8050`) in a browser. Stop it with `Ctrl+C`.
+
+- If port 8050 is already taken (for example by an older dashboard still running in the background, which would show you the old version), the dashboard warns you and moves to the next free port. Use `PORT=8060 ./run.sh dashboard` to choose a port.
 
 - To rebuild `dashboard_data/` (for example after downloading new data), re-run the command: `./run.sh prepare-dashboard`.
 
 ### What the dashboard shows
 
-| View                    | What it shows                                                |
-| ----------------------- | ------------------------------------------------------------ |
-| **Summary tiles**       | Median T1, T2 and readout error, and the number of glitch events, for the selected backend and dates. |
-| **Chip map**            | The 156 qubits placed by their physical connections (same layout as `fig1`), colored by the selected metric. Shows either the median over the date range or a **single day** chosen with the slider; **Play** steps through the days. |
-| **Qubit detail**        | T1, T2 and readout error of one qubit over time against the chip median, with glitch events marked as triangles. **Click a qubit on the chip map or a row of the heatmap** to select it. |
-| **Qubit x day heatmap** | Every qubit (row) on every day (column). Horizontal streaks are qubits that stay bad or good; vertical stripes are events that hit the whole chip at once. |
-| **Backend comparison**  | Daily median of the selected metric for the three backends, with the 10th-90th percentile across qubits as a band. |
+The dashboard has three views, each about one screen high: **Overview → Backend → Qubit**.
+
+- The **top bar** stays visible in every view. It holds the settings that apply to all views (metric, linear/log scale, date range) and a breadcrumb such as `Overview › Backend: ibm_fez › Qubit 11 on ibm_fez`. Click a crumb to jump to that view.
+- Settings are kept when you switch views. For example, if you change the metric in the Qubit view, the Overview also shows that metric when you go back.
+
+| View | How to get there | What it shows |
+| ---- | ---------------- | ------------- |
+| **Overview** | Start page, or the *Overview* crumb | One card per backend (median, 10th–90th percentile and glitch count of the selected metric). The **backend comparison** chart shows the daily median per backend, with the 10th–90th percentile across qubits as a band. A **worst qubits across the fleet** list ranks the ten worst qubits of all three backends together. |
+| **Backend** | Click a backend card, or change *Backend* in this view | Tiles for the selected metric on that backend: median, spread, worst qubit and glitch events. The **chip map** shows the 156 qubits placed by their physical connections (same layout as `fig1`), either as the median over the date range or for a **single day**. Drag the slider to pick a day, **Play** steps through the days, and **Range median** goes back. The **qubit × day heatmap** sits next to it: horizontal streaks are qubits that stay bad or good, and vertical stripes are events that hit the whole chip at once. |
+| **Qubit** | Click a qubit on the chip map, a row of the heatmap, the *worst qubit* tile, or a row of the fleet list | The selected metric (always first) and any other ticked metrics for one qubit over time against the chip median, with glitch events marked as triangles, plus a table of that qubit's glitch events. |
+
+- Glitch detection covers T1, T2 and readout error only. For the other metrics the glitch tiles say so instead of showing 0.
 
 - Colors use one fixed range per backend and metric (2nd-98th percentile over the whole period), so colors stay comparable when moving the slider or changing dates.
 

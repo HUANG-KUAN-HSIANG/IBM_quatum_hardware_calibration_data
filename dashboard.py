@@ -11,6 +11,13 @@ then open http://127.0.0.1:8050 in a browser.
 
 The dashboard reads the small files in dashboard_data/ (per-qubit DAILY medians,
 ~80k rows), not the 305k-row raw snapshot file, so it starts in a few seconds.
+
+Layout logic - an overview you can drill into, one screen per view:
+    Top bar (all views)   Metric, Log scale, Date range, and the breadcrumb
+                          Overview > Backend > Qubit  (click a crumb to go back)
+    Overview              3 backend cards, backend comparison, worst qubits of the fleet
+    Backend               tiles, chip map + qubit x day heatmap      (click a card to open)
+    Qubit                 time series + glitch events of one qubit   (click a qubit to open)
 """
 
 import sys
@@ -19,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from plotly.subplots import make_subplots
 
 DATA = Path(__file__).resolve().parent / "dashboard_data"
@@ -32,36 +39,48 @@ BACKEND_COLORS = {            # same categorical order as plot_ibm.py
     "ibm_marrakesh": "#1baf7a",
 }
 INK, INK_2, MUTED, GRID, SURFACE, PAGE = "#0b0b0b", "#52514e", "#8a8984", "#e6e5e1", "#ffffff", "#f6f5f2"
+ACCENT = "#2a78d6"
 FONT = "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
 
-LOG_FLOOR = 1e-4
+LOG_FLOOR = 1e-4              # probabilities can be exactly 0; clip before log10
 
 # One-hue sequential scales, trimmed so the lightest step is still a visible tint
 # (pure white would be confused with "no data").
 SEQ_BLUE = [[0, "#d4e4f7"], [0.5, "#5b9bd9"], [1, "#0b3d7a"]]
 SEQ_ORANGE = [[0, "#fde0c8"], [0.5, "#f08a4b"], [1, "#8a2c06"]]
-SEQ_PURPLE = [[0, "#e4dcf3"], [0.5, "#9a7fd0"], [1, "#43257f"]]              # probabilities can be exactly 0; clip before log10
+SEQ_PURPLE = [[0, "#e4dcf3"], [0.5, "#9a7fd0"], [1, "#43257f"]]
 
 METRICS = {
-    # key: label, unit, log by default, colorscale, short description
-    "T1": dict(label="T1", unit="µs", log=False, cmap=SEQ_BLUE,
+    # key: label, unit, log by default, colorscale, which direction is better, description
+    "T1": dict(label="T1", unit="µs", log=False, cmap=SEQ_BLUE, better="high",
                desc="Relaxation time (longer is better)"),
-    "T2": dict(label="T2", unit="µs", log=False, cmap=SEQ_BLUE,
+    "T2": dict(label="T2", unit="µs", log=False, cmap=SEQ_BLUE, better="high",
                desc="Dephasing time (longer is better)"),
-    "readout_error": dict(label="Readout error", unit="", log=True, cmap=SEQ_ORANGE,
+    "readout_error": dict(label="Readout error", unit="", log=True, cmap=SEQ_ORANGE, better="low",
                           desc="Probability of a wrong measurement (lower is better)"),
     "prob_meas0_prep1": dict(label="P(meas 0 | prep 1)", unit="", log=True, cmap=SEQ_ORANGE,
+                             better="low",
                              desc="Prepared |1>, measured 0 - mostly decay during readout"),
     "prob_meas1_prep0": dict(label="P(meas 1 | prep 0)", unit="", log=True, cmap=SEQ_ORANGE,
+                             better="low",
                              desc="Prepared |0>, measured 1 - thermal excitation / misassignment"),
     "readout_length": dict(label="Readout length", unit="ns", log=False, cmap=SEQ_PURPLE,
-                           desc="Duration of the measurement pulse"),
+                           better=None, desc="Duration of the measurement pulse"),
 }
+PROB_METRICS = {"readout_error", "prob_meas0_prep1", "prob_meas1_prep0"}
 
 
 def mlabel(m):
     u = METRICS[m]["unit"]
     return f"{METRICS[m]['label']} ({u})" if u else METRICS[m]["label"]
+
+
+def fmt(metric, v):
+    if v is None or pd.isna(v):
+        return "–"
+    if metric in PROB_METRICS:
+        return f"{v * 100:.2f} %"
+    return f"{v:.0f} {METRICS[metric]['unit']}"
 
 
 # ----------------------------- data ------------------------------------------
@@ -76,6 +95,8 @@ EDGES = pd.read_csv(DATA / "edges.csv")
 
 DATES = sorted(DAILY["date"].unique())          # ISO strings, union over backends
 QUBITS = list(range(156))
+GLITCH_METRICS = set(GLITCH.metric.unique())    # glitch detection only covers some metrics
+
 
 # Fixed color range per (backend, metric): 2nd-98th percentile over the whole
 # period, so colors stay comparable while moving the day slider.
@@ -86,8 +107,10 @@ def _range(series, log):
     lo, hi = np.percentile(v, [2, 98])
     return float(lo), float(hi if hi > lo else lo + 1e-9)
 
+
 CRANGE = {(b, m, lg): _range(DAILY.loc[DAILY.backend == b, m], lg)
           for b in BACKENDS for m in METRICS for lg in (False, True)}
+
 
 # Edge coordinates (union of couplers of one backend), built once per backend
 def _edge_xy(backend):
@@ -98,10 +121,12 @@ def _edge_xy(backend):
         ys += [LAYOUT.at[q1, "y"], LAYOUT.at[q2, "y"], None]
     return xs, ys
 
+
 EDGE_XY = {b: _edge_xy(b) for b in BACKENDS}
 
 # Default qubit: the one with the most glitch events on the first backend
 DEFAULT_QUBIT = int(GLITCH[GLITCH.backend == BACKENDS[0]].qubit.value_counts().idxmax())
+DEFAULT_QUBIT_METRICS = ["T1", "T2", "readout_error"]
 
 
 def transform(v, log):
@@ -135,15 +160,63 @@ def filt(backend, start, end):
     return d, g
 
 
+def date_bounds(start, end):
+    """Slider index range covered by the selected date range."""
+    start, end = max(start[:10], DATES[0]), min(end[:10], DATES[-1])
+    lo = next((i for i, d in enumerate(DATES) if d >= start), 0)
+    hi = next((i for i in range(len(DATES) - 1, -1, -1) if DATES[i] <= end), len(DATES) - 1)
+    return lo, max(lo, hi)
+
+
+def day_marks(lo, hi):
+    marks = {i: pd.Timestamp(DATES[i]).strftime("%b") for i in range(lo, hi + 1)
+             if DATES[i].endswith("-01")}
+    if len(marks) < 2:            # short range: label both ends instead
+        marks = {lo: DATES[lo][5:], hi: DATES[hi][5:]}
+    return marks
+
+
 # ----------------------------- figures ---------------------------------------
+def fig_compare(metric, log, start, end, sel_backend):
+    d = DAILY[(DAILY.date >= start) & (DAILY.date <= end)]
+    q = (d.groupby(["backend", "date"])[metric]
+           .quantile([0.1, 0.5, 0.9]).unstack().reset_index())
+    q["t"] = pd.to_datetime(q.date)
+    fig = go.Figure()
+    # draw the selected backend last so it sits on top
+    for b in sorted(BACKENDS, key=lambda b: b == sel_backend):
+        s = q[q.backend == b]
+        sel = b == sel_backend
+        rgb = tuple(int(BACKEND_COLORS[b][i:i + 2], 16) for i in (1, 3, 5))
+        band = "rgba({},{},{},{})".format(*rgb, 0.16 if sel else 0.05)
+        line = BACKEND_COLORS[b] if sel else "rgba({},{},{},0.45)".format(*rgb)
+        name = f"{b} (selected)" if sel else b
+        fig.add_trace(go.Scatter(x=s.t, y=s[0.9], mode="lines", line=dict(width=0),
+                                 legendgroup=b, showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=s.t, y=s[0.1], mode="lines", line=dict(width=0), fill="tonexty",
+                                 fillcolor=band, legendgroup=b, showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=s.t, y=s[0.5], mode="lines", name=name, legendgroup=b,
+                                 line=dict(color=line, width=2.5 if sel else 1.5),
+                                 customdata=np.c_[s[0.1], s[0.9]],
+                                 hovertemplate=f"{b}: %{{y:.4g}} "
+                                               "(10–90%: %{customdata[0]:.3g}–%{customdata[1]:.3g})"
+                                               "<extra></extra>"))
+    base_layout(fig, height=330, hovermode="x unified",
+                legend=dict(orientation="h", y=1.1, x=0, traceorder="normal"))
+    fig.update_yaxes(title=f"{mlabel(metric)} across qubits", type="log" if log else "linear",
+                     dtick=1 if log else None)
+    return fig
+
+
 def fig_chip(backend, metric, log, start, end, mode, day, sel_q):
     d, g = filt(backend, start, end)
     if mode == "day":
-        vals = d[d.date == day].set_index("qubit")[metric]
-        title_txt = f"{day}"
+        vals = DAILY[(DAILY.backend == backend) & (DAILY.date == day)].set_index("qubit")[metric]
+        g = g[g.date == day]
+        title_txt = f"Single day: {day}"
     else:
         vals = d.groupby("qubit")[metric].median()
-        title_txt = f"median {start} → {end}"
+        title_txt = f"Median over {start} → {end}"
     vals = vals.reindex(QUBITS)
     gcount = g.groupby("qubit").size().reindex(QUBITS, fill_value=0)
     lo, hi = CRANGE[(backend, metric, log)]
@@ -153,7 +226,7 @@ def fig_chip(backend, metric, log, start, end, mode, day, sel_q):
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=ex, y=ey, mode="lines", line=dict(color="#cfcec9", width=1),
                              hoverinfo="skip", showlegend=False))
-    if (~have).any():        # qubits with no data that day
+    if (~have).any():        # qubits with no data
         q = vals.index[~have]
         fig.add_trace(go.Scatter(
             x=LAYOUT.loc[q, "x"], y=LAYOUT.loc[q, "y"], mode="markers", customdata=list(q),
@@ -174,14 +247,14 @@ def fig_chip(backend, metric, log, start, end, mode, day, sel_q):
             x=[LAYOUT.at[sel_q, "x"]], y=[LAYOUT.at[sel_q, "y"]], mode="markers",
             hoverinfo="skip", showlegend=False,
             marker=dict(size=22, color="rgba(0,0,0,0)", line=dict(color=INK, width=2))))
-    base_layout(fig, height=470, margin=dict(l=10, r=10, t=30, b=10),
+    base_layout(fig, height=480, margin=dict(l=10, r=10, t=30, b=10),
                 title=dict(text=title_txt, x=0.01, y=0.98, font=dict(size=12, color=INK_2)))
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
     return fig
 
 
-def fig_heatmap(backend, metric, log, start, end, sel_q):
+def fig_heatmap(backend, metric, log, start, end, sel_q, mode, day):
     d, _ = filt(backend, start, end)
     piv = d.pivot(index="qubit", columns="date", values=metric).reindex(QUBITS)
     lo, hi = CRANGE[(backend, metric, log)]
@@ -195,30 +268,35 @@ def fig_heatmap(backend, metric, log, start, end, sel_q):
     if sel_q is not None:
         fig.add_hrect(y0=sel_q - 0.5, y1=sel_q + 0.5, line=dict(color=INK, width=1.5),
                       fillcolor="rgba(0,0,0,0)")
-    base_layout(fig, height=520, margin=dict(l=55, r=20, t=10, b=40))
+    if mode == "day":        # mark the day the chip map is showing
+        fig.add_vline(x=pd.Timestamp(day), line=dict(color=INK, width=1.5, dash="dot"))
+    base_layout(fig, height=480, margin=dict(l=55, r=20, t=30, b=40))
     fig.update_yaxes(title="Qubit index", autorange="reversed", showgrid=False)
     fig.update_xaxes(showgrid=False)
     return fig
 
 
-def fig_qubit(backend, qubit, start, end):
+def fig_qubit(backend, qubit, metrics, focus, log, start, end):
     d, g = filt(backend, start, end)
     d = d.assign(t=pd.to_datetime(d.date))
     one = d[d.qubit == qubit]
-    chip = d.groupby("t")[["T1", "T2", "readout_error"]].median()
+    chip = d.groupby("t")[metrics].median()
     g = g[g.qubit == qubit]
-    rows = ["T1", "T2", "readout_error"]
-    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05,
-                        subplot_titles=[mlabel(m) for m in rows])
+    n = len(metrics)
+    height = 130 * n + 110
+    titles = [(f"<b>{mlabel(m)}</b>  ← selected metric" if m == focus else mlabel(m)) for m in metrics]
+    fig = make_subplots(rows=n, cols=1, shared_xaxes=True,
+                        vertical_spacing=min(0.08, 45 / height), subplot_titles=titles)
     col = BACKEND_COLORS[backend]
-    for i, m in enumerate(rows, start=1):
+    for i, m in enumerate(metrics, start=1):
         first = i == 1
         fig.add_trace(go.Scatter(x=chip.index, y=chip[m], mode="lines", name="Chip median",
                                  line=dict(color=MUTED, width=1.5, dash="dot"),
                                  legendgroup="chip", showlegend=first,
                                  hovertemplate="chip median: %{y:.4g}<extra></extra>"), row=i, col=1)
         fig.add_trace(go.Scatter(x=one.t, y=one[m], mode="lines", name=f"Qubit {qubit} (daily median)",
-                                 line=dict(color=col, width=2), legendgroup="q", showlegend=first,
+                                 line=dict(color=col, width=2.2 if m == focus else 1.6),
+                                 legendgroup="q", showlegend=first,
                                  hovertemplate=f"qubit {qubit}: %{{y:.4g}}<extra></extra>"), row=i, col=1)
         for direction, sym in (("up", "triangle-up"), ("down", "triangle-down")):
             gg = g[(g.metric == m) & (g.direction == direction)]
@@ -229,53 +307,37 @@ def fig_qubit(backend, qubit, start, end):
                 customdata=gg.baseline,
                 hovertemplate="glitch %{x|%Y-%m-%d %H:%M}<br>value: %{y:.4g}"
                               "<br>baseline: %{customdata:.4g}<extra></extra>"), row=i, col=1)
+        use_log = log if m == focus else METRICS[m]["log"]
+        if use_log:
+            fig.update_yaxes(type="log", dtick=1, row=i, col=1)
     # make sure both glitch legend entries appear once if any glitch exists
     seen = set()
     for tr in fig.data:
         if tr.name and tr.name.startswith("Glitch") and len(tr.x):
             tr.showlegend = tr.name not in seen
             seen.add(tr.name)
-    fig.update_yaxes(type="log", dtick=1, row=3, col=1)
-    base_layout(fig, height=470, margin=dict(l=55, r=15, t=30, b=30), hovermode="x unified",
-                legend=dict(orientation="h", y=-0.08, x=0, font=dict(size=10)))
-    for a in fig.layout.annotations:
-        a.update(x=0, xanchor="left", font=dict(size=11, color=INK))
+    base_layout(fig, height=height, margin=dict(l=55, r=15, t=30, b=60), hovermode="x unified",
+                legend=dict(orientation="h", y=-50 / height, x=0, font=dict(size=10)))
+    for a, m in zip(fig.layout.annotations, metrics):
+        a.update(x=0, xanchor="left", font=dict(size=11, color=INK if m == focus else INK_2))
     return fig
 
 
-def fig_compare(metric, log, start, end):
-    d = DAILY[(DAILY.date >= start) & (DAILY.date <= end)]
-    q = (d.groupby(["backend", "date"])[metric]
-           .quantile([0.1, 0.5, 0.9]).unstack().reset_index())
-    q["t"] = pd.to_datetime(q.date)
-    fig = go.Figure()
-    for b in BACKENDS:
-        s = q[q.backend == b]
-        c = BACKEND_COLORS[b]
-        rgba = "rgba({},{},{},0.10)".format(*(int(c[i:i + 2], 16) for i in (1, 3, 5)))
-        fig.add_trace(go.Scatter(x=s.t, y=s[0.9], mode="lines", line=dict(width=0),
-                                 legendgroup=b, showlegend=False, hoverinfo="skip"))
-        fig.add_trace(go.Scatter(x=s.t, y=s[0.1], mode="lines", line=dict(width=0), fill="tonexty",
-                                 fillcolor=rgba, legendgroup=b, showlegend=False, hoverinfo="skip"))
-        fig.add_trace(go.Scatter(x=s.t, y=s[0.5], mode="lines", name=b, legendgroup=b,
-                                 line=dict(color=c, width=2),
-                                 customdata=np.c_[s[0.1], s[0.9]],
-                                 hovertemplate=f"{b}: %{{y:.4g}} "
-                                               "(10–90%: %{customdata[0]:.3g}–%{customdata[1]:.3g})"
-                                               "<extra></extra>"))
-    base_layout(fig, height=340, hovermode="x unified",
-                legend=dict(orientation="h", y=1.08, x=0))
-    fig.update_yaxes(title=f"{mlabel(metric)} across qubits", type="log" if log else "linear",
-                     dtick=1 if log else None)
-    return fig
-
-
-# ----------------------------- layout ----------------------------------------
+# ----------------------------- layout helpers --------------------------------
 CARD = dict(background=SURFACE, border=f"1px solid {GRID}", borderRadius="10px", padding="14px 16px")
 H2 = dict(margin="0 0 2px 0", fontSize="15px", color=INK, fontWeight=600)
 SUB = dict(margin="0 0 8px 0", fontSize="12px", color=INK_2)
 LBL = dict(fontSize="11px", color=INK_2, fontWeight=600, textTransform="uppercase",
            letterSpacing="0.04em", marginBottom="4px")
+BTN = dict(fontSize="12px", padding="4px 10px", cursor="pointer", border=f"1px solid {GRID}",
+           borderRadius="6px", background=PAGE, color=INK)
+BTN_ON = {**BTN, "background": INK, "color": "white", "border": f"1px solid {INK}"}
+NAV = dict(fontSize="13px", padding="6px 14px", cursor="pointer", border=f"1px solid {GRID}",
+           borderRadius="999px", background=SURFACE, color=INK_2, fontFamily=FONT)
+NAV_ON = {**NAV, "background": INK, "color": "white", "border": f"1px solid {INK}", "fontWeight": 600}
+TILE_VAL = dict(fontSize="22px", fontWeight=600, color=INK)
+TILE_SUB = dict(fontSize="12px", color=INK_2, marginTop="2px")
+VIEWS = ["overview", "backend", "qubit"]
 
 
 def control(label, comp, width):
@@ -283,167 +345,447 @@ def control(label, comp, width):
 
 
 def card(title, sub, *children, style=None):
-    return html.Div([html.H2(title, style=H2), html.P(sub, style=SUB), *children],
-                    style={**CARD, **(style or {})})
+    head = [html.H2(title, style=H2)] + ([html.P(sub, style=SUB)] if sub else [])
+    return html.Div([*head, *children], style={**CARD, **(style or {})})
 
 
-month_marks = {i: pd.Timestamp(d).strftime("%b") for i, d in enumerate(DATES) if d.endswith("-01")}
+def page(view, title, controls, *children):
+    """One view: header row (title + live status left, the page's own controls
+    right) followed by its content. Shown/hidden by the navigation."""
+    header = html.Div(style=dict(display="flex", justifyContent="space-between", alignItems="flex-end",
+                                 flexWrap="wrap", gap="12px", marginBottom="12px"), children=[
+        html.Div([
+            html.Div(title, style=dict(fontSize="18px", fontWeight=700, color=INK)),
+            html.Div(id=f"{view}-status", style=dict(fontSize="12px", color=INK_2, marginTop="2px")),
+        ]),
+        html.Div(controls, style=dict(display="flex", gap="16px", alignItems="flex-end",
+                                      flexWrap="wrap")),
+    ])
+    return html.Div([header, *children], id=f"page-{view}")
 
+
+def tile(tile_id, clickable=False):
+    style = {**CARD, **({"cursor": "pointer"} if clickable else {})}
+    return html.Div(id=tile_id, n_clicks=0, style=style)
+
+
+def tile_body(label, value, sub=None, hint=None):
+    out = [html.Div(label, style=LBL), html.Div(value, style=TILE_VAL)]
+    if sub:
+        out.append(html.Div(sub, style=TILE_SUB))
+    if hint:
+        out.append(html.Div(hint, style={**TILE_SUB, "color": MUTED}))
+    return out
+
+
+def graph(gid):
+    return dcc.Graph(id=gid, config=dict(displaylogo=False))
+
+
+# ----------------------------- layout ----------------------------------------
 app = Dash(__name__, title="IBM Quantum Calibration Explorer")
+
+top_bar = html.Div(style=dict(position="sticky", top="0", zIndex=20, background=PAGE,
+                              padding="12px 0 10px 0", borderBottom=f"1px solid {GRID}",
+                              marginBottom="16px"), children=[
+    html.Div(style=dict(display="flex", gap="18px", flexWrap="wrap", alignItems="flex-end"), children=[
+        control("Metric · all views",
+                dcc.Dropdown([{"label": mlabel(m), "value": m} for m in METRICS],
+                             "T1", id="metric", clearable=False), "240px"),
+        control("Scale", dcc.RadioItems(
+            [{"label": " Linear", "value": "lin"}, {"label": " Log", "value": "log"}], "lin",
+            id="scale", inline=True, inputStyle=dict(marginLeft="8px"),
+            style=dict(fontSize="13px", paddingBottom="8px", whiteSpace="nowrap")), "150px"),
+        control("Date range · all views", dcc.DatePickerRange(
+            id="dates", min_date_allowed=DATES[0], max_date_allowed=DATES[-1],
+            start_date=DATES[0], end_date=DATES[-1], display_format="YYYY-MM-DD"), "300px"),
+        html.Div(id="metric-desc", style=dict(fontSize="12px", color=INK_2, paddingBottom="8px")),
+    ]),
+    # breadcrumb navigation: Overview › backend › qubit (each crumb is a button)
+    html.Div(style=dict(display="flex", gap="8px", alignItems="center", marginTop="12px"), children=[
+        html.Button("Overview", id="nav-overview", n_clicks=0, style=NAV_ON),
+        html.Span("›", style=dict(color=MUTED)),
+        html.Button(id="nav-backend", n_clicks=0, style=NAV),
+        html.Span("›", style=dict(color=MUTED)),
+        html.Button(id="nav-qubit", n_clicks=0, style=NAV),
+        html.Span("Click a card, a qubit or a heatmap row to go one level deeper.",
+                  style=dict(fontSize="12px", color=MUTED, marginLeft="10px")),
+    ]),
+])
+
+page_overview = page(
+    "overview", "Overview — all three backends", [],
+    html.Div(style=dict(display="grid", gridTemplateColumns="repeat(3, 1fr)", gap="12px",
+                        marginBottom="12px"),
+             children=[tile(f"fleet-{b}", clickable=True) for b in BACKENDS]),
+    html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
+        card("Backend comparison", "Chip-wide median per day (line) and 10th–90th percentile across "
+                                   "the 156 qubits (band). The current backend is highlighted.",
+             graph("compare"), style=dict(flex="3 1 600px", minWidth="0")),
+        card("Worst qubits across the fleet", None, html.Div(id="worst-list"),
+             style=dict(flex="1 1 300px", minWidth="0")),
+    ]),
+)
+
+page_backend = page(
+    "backend", "Backend",
+    [control("Backend", dcc.Dropdown(BACKENDS, BACKENDS[0], id="backend", clearable=False), "190px")],
+    html.Div(style=dict(display="grid", gridTemplateColumns="repeat(4, 1fr)", gap="12px",
+                        marginBottom="12px"),
+             children=[tile("bk-median"), tile("bk-spread"), tile("bk-worst", clickable=True),
+                       tile("bk-glitch")]),
+    html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
+        card("Chip map", "Qubits placed by their physical couplings. Gray = no data. "
+                         "Click a qubit to open it.",
+             graph("chip"),
+             html.Div(style=dict(display="flex", gap="8px", alignItems="center"), children=[
+                 html.Button("Range median", id="median-btn", n_clicks=0, style=BTN_ON),
+                 html.Button("▶ Play", id="play", n_clicks=0, style=BTN),
+                 html.Div(dcc.Slider(0, len(DATES) - 1, 1, value=len(DATES) - 1, id="day",
+                                     marks=day_marks(0, len(DATES) - 1), updatemode="drag",
+                                     allow_direct_input=False,
+                                     tooltip=dict(placement="bottom", always_visible=False)),
+                          style=dict(flex="1", minWidth="160px")),
+             ]),
+             html.Div(id="day-label", style=dict(fontSize="12px", color=INK_2, marginTop="4px")),
+             dcc.Interval(id="tick", interval=350, disabled=True),
+             style=dict(flex="2 1 420px", minWidth="0")),
+        card("Qubit × day heatmap", "Rows = qubits, columns = days. Horizontal streaks = persistently "
+                                    "bad/good qubits; vertical stripes = chip-wide events. "
+                                    "Click a row to open that qubit.",
+             graph("heatmap"), style=dict(flex="3 1 560px", minWidth="0")),
+    ]),
+)
+
+page_qubit = page(
+    "qubit", "Qubit",
+    [control("Qubit", dcc.Dropdown(QUBITS, DEFAULT_QUBIT, id="qubit", clearable=False), "100px"),
+     control("Also show", dcc.Checklist(
+         [{"label": f" {METRICS[m]['label']}", "value": m} for m in METRICS],
+         DEFAULT_QUBIT_METRICS, id="qubit-metrics", inline=True,
+         inputStyle=dict(marginLeft="10px"), style=dict(fontSize="12px", paddingBottom="8px")),
+         "auto")],
+    html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
+        card("Time series", "Daily median of this qubit vs. the chip median. "
+                            "Triangles = glitch events (sudden jumps detected by summarize_ibm.py).",
+             graph("qubit-fig"), style=dict(flex="3 1 600px", minWidth="0")),
+        card("Glitch events", None, html.Div(id="glitch-table"),
+             style=dict(flex="1 1 300px", minWidth="0")),
+    ]),
+)
+
 app.layout = html.Div(style=dict(fontFamily=FONT, background=PAGE, color=INK, minHeight="100vh",
                                  padding="20px 28px"), children=[
     html.H1("IBM Quantum Calibration Explorer", style=dict(margin="0", fontSize="22px")),
     html.P("Daily calibration of 156 qubits on three IBM Heron chips (ibm_fez, ibm_kingston, "
            "ibm_marrakesh), 31 Mar – 27 Sep 2026. Each value is the daily median of the 6-hourly "
-           "calibration snapshots. Click a qubit on the chip map or a row of the heatmap to inspect it.",
-           style=dict(color=INK_2, fontSize="13px", margin="4px 0 16px 0", maxWidth="1000px")),
-
-    # --- global controls (one row) ---
-    html.Div(style=dict(display="flex", gap="18px", flexWrap="wrap", alignItems="flex-end",
-                        marginBottom="14px"), children=[
-        control("Backend", dcc.Dropdown(BACKENDS, BACKENDS[0], id="backend", clearable=False), "190px"),
-        control("Metric", dcc.Dropdown([{"label": mlabel(m), "value": m} for m in METRICS],
-                                       "T1", id="metric", clearable=False), "220px"),
-        control("Date range", dcc.DatePickerRange(
-            id="dates", min_date_allowed=DATES[0], max_date_allowed=DATES[-1],
-            start_date=DATES[0], end_date=DATES[-1], display_format="YYYY-MM-DD"), "300px"),
-        control("Color / y scale", dcc.RadioItems(
-            [{"label": " Linear", "value": "lin"}, {"label": " Log", "value": "log"}], "lin",
-            id="scale", inline=True, inputStyle=dict(marginLeft="8px"),
-            style=dict(fontSize="13px", paddingBottom="8px")), "160px"),
-        html.Div(id="metric-desc", style=dict(fontSize="12px", color=INK_2, paddingBottom="8px")),
-    ]),
-
-    # --- stat tiles ---
-    html.Div(id="tiles", style=dict(display="grid", gridTemplateColumns="repeat(4, 1fr)",
-                                    gap="12px", marginBottom="14px")),
-
-    # --- chip map + qubit detail ---
-    html.Div(style=dict(display="grid", gridTemplateColumns="1fr 1fr", gap="14px",
-                        marginBottom="14px"), children=[
-        card("Chip map", "Qubits placed by their physical couplings. Color = selected metric. "
-                         "Gray = no calibration that day.",
-             dcc.RadioItems([{"label": " Median over date range", "value": "period"},
-                             {"label": " Single day (slider)", "value": "day"}], "period",
-                            id="chip-mode", inline=True, inputStyle=dict(marginLeft="10px"),
-                            style=dict(fontSize="12px")),
-             dcc.Graph(id="chip", config=dict(displaylogo=False)),
-             html.Div(style=dict(display="flex", gap="10px", alignItems="center"), children=[
-                 html.Button("▶ Play", id="play", n_clicks=0,
-                             style=dict(fontSize="12px", padding="4px 10px", cursor="pointer",
-                                        border=f"1px solid {GRID}", borderRadius="6px",
-                                        background=PAGE)),
-                 html.Div(dcc.Slider(0, len(DATES) - 1, 1, value=len(DATES) - 1, id="day",
-                                     marks=month_marks, updatemode="drag", allow_direct_input=False,
-                                     tooltip=dict(placement="bottom", always_visible=False)),
-                          style=dict(flex="1")),
-                 html.Span(id="day-label", style=dict(fontSize="12px", color=INK_2, width="80px")),
-             ]),
-             dcc.Interval(id="tick", interval=350, disabled=True)),
-        card("Qubit detail", "Daily median of the selected qubit vs. the chip median. "
-                             "Triangles = glitch events (sudden jumps detected by summarize_ibm.py).",
-             html.Div([html.Span("Qubit ", style=dict(fontSize="12px", color=INK_2)),
-                       dcc.Dropdown(QUBITS, DEFAULT_QUBIT, id="qubit", clearable=False,
-                                    style=dict(width="90px", display="inline-block",
-                                               verticalAlign="middle"))]),
-             dcc.Graph(id="qubit-fig", config=dict(displaylogo=False))),
-    ]),
-
-    card("Qubit × day heatmap", "Each row is a qubit, each column a day. Horizontal streaks = "
-                                "persistently bad/good qubits; vertical stripes = chip-wide events.",
-         dcc.Graph(id="heatmap", config=dict(displaylogo=False)), style=dict(marginBottom="14px")),
-
-    card("Backend comparison", "Chip-wide median per day (line) and 10th–90th percentile across "
-                               "the 156 qubits (band) for the selected metric.",
-         dcc.Graph(id="compare", config=dict(displaylogo=False))),
-
+           "calibration snapshots.",
+           style=dict(color=INK_2, fontSize="13px", margin="4px 0 0 0", maxWidth="1000px")),
+    top_bar,
+    page_overview,
+    page_backend,
+    page_qubit,
+    dcc.Store(id="view", data="overview"),
+    dcc.Store(id="chip-mode", data="period"),
+    dcc.Store(id="worst-q"),
+    dcc.Store(id="worst-list-data"),
     html.P("Data: IBM Quantum backend properties, sampled every 6 h. "
            "Source files: dashboard_data/ (built by prepare_dashboard_data.py).",
            style=dict(fontSize="11px", color=MUTED, marginTop="16px")),
 ])
 
 
-# ----------------------------- callbacks -------------------------------------
-@app.callback(Output("scale", "value"), Output("metric-desc", "children"), Input("metric", "value"))
-def metric_default_scale(metric):
-    return ("log" if METRICS[metric]["log"] else "lin"), METRICS[metric]["desc"]
-
-
-@app.callback(Output("qubit", "value"),
+# ----------------------------- callbacks: navigation -------------------------
+@app.callback(Output("view", "data"), Output("backend", "value"), Output("qubit", "value"),
+              Input("nav-overview", "n_clicks"), Input("nav-backend", "n_clicks"),
+              Input("nav-qubit", "n_clicks"),
+              *[Input(f"fleet-{b}", "n_clicks") for b in BACKENDS],
+              Input({"type": "worst-row", "idx": ALL}, "n_clicks"),
               Input("chip", "clickData"), Input("heatmap", "clickData"),
+              Input("bk-worst", "n_clicks"),
+              State("worst-list-data", "data"), State("worst-q", "data"),
               prevent_initial_call=True)
-def select_qubit(chip_click, heat_click):
-    if ctx.triggered_id == "chip" and chip_click:
-        cd = chip_click["points"][0].get("customdata")
-        return int(cd) if cd is not None else no_update
-    if ctx.triggered_id == "heatmap" and heat_click:
-        return int(heat_click["points"][0]["y"])
-    return no_update
+def navigate(*args):
+    """Every click that moves between views: breadcrumb buttons, backend cards,
+    the fleet worst-qubit list, chip map / heatmap clicks, the worst-qubit tile."""
+    worst_list, worst_q = args[-2], args[-1]
+    trig = ctx.triggered_id
+    if trig is None or not ctx.triggered[0]["value"]:      # e.g. rows re-rendered with 0 clicks
+        return no_update, no_update, no_update
+    if isinstance(trig, dict):                             # fleet worst-qubit row
+        b, q = worst_list[trig["idx"]]
+        return "qubit", b, q
+    if trig.startswith("nav-"):
+        return trig.removeprefix("nav-"), no_update, no_update
+    if trig.startswith("fleet-"):
+        return "backend", trig.removeprefix("fleet-"), no_update
+    if trig == "chip":
+        cd = ctx.triggered[0]["value"]["points"][0].get("customdata")
+        return ("qubit", no_update, int(cd)) if cd is not None else (no_update,) * 3
+    if trig == "heatmap":
+        return "qubit", no_update, int(ctx.triggered[0]["value"]["points"][0]["y"])
+    if trig == "bk-worst" and worst_q is not None:
+        return "qubit", no_update, worst_q
+    return no_update, no_update, no_update
 
 
-@app.callback(Output("tick", "disabled"), Output("play", "children"), Output("chip-mode", "value"),
-              Input("play", "n_clicks"), State("tick", "disabled"), prevent_initial_call=True)
-def toggle_play(_, disabled):
+@app.callback(*[Output(f"page-{v}", "style") for v in VIEWS],
+              *[Output(f"nav-{v}", "style") for v in VIEWS],
+              Output("nav-backend", "children"), Output("nav-qubit", "children"),
+              Input("view", "data"), Input("backend", "value"), Input("qubit", "value"))
+def show_view(view, backend, q):
+    pages = [dict(display="block" if v == view else "none") for v in VIEWS]
+    navs = [NAV_ON if v == view else NAV for v in VIEWS]
+    return (*pages, *navs, f"Backend: {backend}", f"Qubit {q} on {backend}")
+
+
+# ----------------------------- callbacks: controls ---------------------------
+@app.callback(Output("scale", "value"), Output("metric-desc", "children"),
+              Output("qubit-metrics", "value"),
+              Input("metric", "value"), State("qubit-metrics", "value"))
+def on_metric(metric, shown):
+    """Default scale for the metric, and make sure the qubit view shows it."""
+    shown = list(shown or [])
+    if metric not in shown:
+        shown = [metric] + shown
+    return ("log" if METRICS[metric]["log"] else "lin"), METRICS[metric]["desc"], shown
+
+
+@app.callback(Output("tick", "disabled"), Output("play", "children"),
+              Input("play", "n_clicks"), Input("median-btn", "n_clicks"), Input("view", "data"),
+              State("tick", "disabled"), prevent_initial_call=True)
+def toggle_play(_, __, view, disabled):
+    if ctx.triggered_id in ("median-btn", "view"):        # stop playing when leaving the page
+        return True, "▶ Play"
     playing = disabled          # was stopped -> start
-    return (not playing), ("❚❚ Pause" if playing else "▶ Play"), ("day" if playing else no_update)
+    return (not playing), ("❚❚ Pause" if playing else "▶ Play")
 
 
-@app.callback(Output("day", "value"), Input("tick", "n_intervals"),
-              State("day", "value"), State("dates", "start_date"), State("dates", "end_date"),
+@app.callback(Output("day", "value"), Output("day", "min"), Output("day", "max"),
+              Output("day", "marks"), Output("chip-mode", "data"),
+              Input("dates", "start_date"), Input("dates", "end_date"), Input("day", "value"),
+              Input("median-btn", "n_clicks"), Input("tick", "n_intervals"),
               prevent_initial_call=True)
-def advance(_, day, start, end):
-    lo, hi = DATES.index(max(start[:10], DATES[0])), DATES.index(min(end[:10], DATES[-1]))
-    return lo if day >= hi or day < lo else day + 1
+def day_controller(start, end, day, _, __):
+    """Single owner of the day slider and the chip map mode:
+    - date range change -> slider limited to that range (mode unchanged)
+    - dragging the slider or playing -> single-day mode
+    - 'Range median' button -> median mode."""
+    lo, hi = date_bounds(start, end)
+    trig = ctx.triggered_id
+    if trig == "dates":
+        return min(max(day, lo), hi), lo, hi, day_marks(lo, hi), no_update
+    if trig == "median-btn":
+        return no_update, no_update, no_update, no_update, "period"
+    if trig == "tick":
+        nxt = lo if day >= hi or day < lo else day + 1
+        return nxt, no_update, no_update, no_update, "day"
+    return no_update, no_update, no_update, no_update, "day"     # slider moved by user
 
 
-@app.callback(Output("day-label", "children"), Input("day", "value"))
-def day_label(i):
-    return DATES[i]
+@app.callback(Output("day-label", "children"), Output("median-btn", "style"),
+              Input("day", "value"), Input("chip-mode", "data"),
+              Input("dates", "start_date"), Input("dates", "end_date"))
+def day_label(i, mode, start, end):
+    if mode == "day":
+        return f"Showing single day {DATES[i]} (also marked on the heatmap)", BTN
+    return f"Showing median over {start[:10]} → {end[:10]}. Drag the slider for a single day.", BTN_ON
 
 
-@app.callback(Output("tiles", "children"),
-              Input("backend", "value"), Input("dates", "start_date"), Input("dates", "end_date"))
-def tiles(backend, start, end):
-    d, g = filt(backend, start[:10], end[:10])
-    items = [
-        ("Median T1", f"{d.T1.median():.0f} µs"),
-        ("Median T2", f"{d.T2.median():.0f} µs"),
-        ("Median readout error", f"{d.readout_error.median() * 100:.2f} %"),
-        ("Glitch events", f"{len(g):,}  ·  {g.qubit.nunique()} qubits"),
-    ]
-    return [html.Div([html.Div(k, style=LBL),
-                      html.Div(v, style=dict(fontSize="22px", fontWeight=600, color=INK))],
-                     style=CARD) for k, v in items]
+# ----------------------------- callbacks: overview ---------------------------
+# Graphs are only drawn while their view is visible: a Plotly figure drawn into a
+# hidden (display:none) container gets the wrong width, and it saves work.
+@app.callback([Output(f"fleet-{b}", "children") for b in BACKENDS]
+              + [Output(f"fleet-{b}", "style") for b in BACKENDS]
+              + [Output("overview-status", "children")],
+              Input("metric", "value"), Input("backend", "value"),
+              Input("dates", "start_date"), Input("dates", "end_date"))
+def fleet_tiles(metric, sel, start, end):
+    start, end = start[:10], end[:10]
+    bodies, styles = [], []
+    for b in BACKENDS:
+        d, g = filt(b, start, end)
+        v = d[metric]
+        if metric in GLITCH_METRICS:
+            glitch = f"{len(g[g.metric == metric]):,} {METRICS[metric]['label']} glitch events"
+        else:
+            glitch = "glitch detection: T1 / T2 / readout error only"
+        name = html.Span([html.Span("● ", style=dict(color=BACKEND_COLORS[b])), b])
+        bodies.append(tile_body(name, fmt(metric, v.median()),
+                                f"P10–P90: {fmt(metric, v.quantile(.1))} – {fmt(metric, v.quantile(.9))}",
+                                f"{glitch} · open →"))
+        styles.append({**CARD, "cursor": "pointer",
+                       "border": f"2px solid {BACKEND_COLORS[b]}" if b == sel else CARD["border"]})
+    status = f"Median {mlabel(metric)} per backend · {start} → {end}"
+    return bodies + styles + [status]
+
+
+@app.callback(Output("worst-list", "children"), Output("worst-list-data", "data"),
+              Input("metric", "value"), Input("dates", "start_date"), Input("dates", "end_date"))
+def fleet_worst(metric, start, end, n=10):
+    d = DAILY[(DAILY.date >= start[:10]) & (DAILY.date <= end[:10])]
+    per_q = d.groupby(["backend", "qubit"])[metric].median().dropna()
+    better = METRICS[metric]["better"]
+    if per_q.empty or per_q.max() == per_q.min():
+        return html.P("All qubits have the same value for this metric.", style=SUB), []
+    top = per_q.nsmallest(n) if better == "high" else per_q.nlargest(n)
+    what = {"high": "lowest", "low": "highest", None: "longest"}[better]
+    fleet_med = per_q.median()
+    rows, data = [], []
+    for i, ((b, q), v) in enumerate(top.items()):
+        data.append([b, int(q)])
+        rows.append(html.Div(id={"type": "worst-row", "idx": i}, n_clicks=0, style=dict(
+            display="flex", alignItems="center", gap="8px", padding="5px 4px", cursor="pointer",
+            borderBottom=f"1px solid {GRID}", fontSize="13px"), children=[
+            html.Span(f"{i + 1}", style=dict(width="18px", color=MUTED)),
+            html.Span("●", style=dict(color=BACKEND_COLORS[b])),
+            html.Span(f"{b} · Q{q}", style=dict(flex="1", color=INK)),
+            html.Span(fmt(metric, v), style=dict(fontWeight=600, color=INK)),
+            html.Span("→", style=dict(color=MUTED)),
+        ]))
+    head = html.P(f"{what.capitalize()} median {METRICS[metric]['label']} over the date range "
+                  f"(fleet median {fmt(metric, fleet_med)}). Click a row to open the qubit.", style=SUB)
+    return [head, *rows], data
+
+
+@app.callback(Output("compare", "figure"),
+              Input("view", "data"), Input("metric", "value"), Input("scale", "value"),
+              Input("dates", "start_date"), Input("dates", "end_date"), Input("backend", "value"))
+def update_compare(view, metric, scale, start, end, backend):
+    if view != "overview":
+        return no_update
+    return fig_compare(metric, scale == "log", start[:10], end[:10], backend)
+
+
+# ----------------------------- callbacks: backend view -----------------------
+@app.callback(Output("bk-median", "children"), Output("bk-spread", "children"),
+              Output("bk-worst", "children"), Output("bk-glitch", "children"),
+              Output("worst-q", "data"), Output("backend-status", "children"),
+              Input("backend", "value"), Input("metric", "value"),
+              Input("dates", "start_date"), Input("dates", "end_date"))
+def backend_tiles(backend, metric, start, end):
+    start, end = start[:10], end[:10]
+    d, g = filt(backend, start, end)
+    v = d[metric]
+    per_q = d.groupby("qubit")[metric].median().dropna()
+    better = METRICS[metric]["better"]
+    if per_q.empty or per_q.max() == per_q.min():     # nothing to single out
+        worst_q, worst_lbl = None, "Worst qubit"
+    elif better == "high":
+        worst_q, worst_lbl = int(per_q.idxmin()), "Worst qubit (lowest median)"
+    elif better == "low":
+        worst_q, worst_lbl = int(per_q.idxmax()), "Worst qubit (highest median)"
+    else:
+        worst_q, worst_lbl = int(per_q.idxmax()), "Longest qubit"
+
+    median = tile_body(f"Median {METRICS[metric]['label']}", fmt(metric, v.median()),
+                       f"{d.qubit.nunique()} qubits · {d.date.nunique()} days")
+    spread = tile_body("P10 – P90 across qubits-days",
+                       f"{fmt(metric, v.quantile(.1))} – {fmt(metric, v.quantile(.9))}")
+    if worst_q is None:
+        worst = tile_body(worst_lbl, "–", "all qubits have the same median" if len(per_q) else None)
+    else:
+        worst = tile_body(worst_lbl, f"Qubit {worst_q}", f"median {fmt(metric, per_q[worst_q])}",
+                          "click to open")
+    if metric in GLITCH_METRICS:
+        gm = g[g.metric == metric]
+        glitch = tile_body(f"{METRICS[metric]['label']} glitch events", f"{len(gm):,}",
+                           f"on {gm.qubit.nunique()} qubits · {len(g):,} across all metrics")
+    else:
+        glitch = tile_body("Glitch events", "n/a",
+                           "glitch detection covers T1 / T2 / readout error only",
+                           f"{len(g):,} across those metrics")
+    status = f"{mlabel(metric)} on {backend} · {start} → {end}"
+    return median, spread, worst, glitch, worst_q, status
 
 
 @app.callback(Output("chip", "figure"),
-              Input("backend", "value"), Input("metric", "value"), Input("scale", "value"),
-              Input("dates", "start_date"), Input("dates", "end_date"),
-              Input("chip-mode", "value"), Input("day", "value"), Input("qubit", "value"))
-def update_chip(backend, metric, scale, start, end, mode, day, q):
+              Input("view", "data"), Input("backend", "value"), Input("metric", "value"),
+              Input("scale", "value"), Input("dates", "start_date"), Input("dates", "end_date"),
+              Input("chip-mode", "data"), Input("day", "value"), Input("qubit", "value"))
+def update_chip(view, backend, metric, scale, start, end, mode, day, q):
+    if view != "backend":
+        return no_update
     return fig_chip(backend, metric, scale == "log", start[:10], end[:10], mode, DATES[day], q)
 
 
 @app.callback(Output("heatmap", "figure"),
-              Input("backend", "value"), Input("metric", "value"), Input("scale", "value"),
-              Input("dates", "start_date"), Input("dates", "end_date"), Input("qubit", "value"))
-def update_heatmap(backend, metric, scale, start, end, q):
-    return fig_heatmap(backend, metric, scale == "log", start[:10], end[:10], q)
+              Input("view", "data"), Input("backend", "value"), Input("metric", "value"),
+              Input("scale", "value"), Input("dates", "start_date"), Input("dates", "end_date"),
+              Input("qubit", "value"), Input("chip-mode", "data"), Input("day", "value"))
+def update_heatmap(view, backend, metric, scale, start, end, q, mode, day):
+    if view != "backend":
+        return no_update
+    return fig_heatmap(backend, metric, scale == "log", start[:10], end[:10], q, mode, DATES[day])
 
 
-@app.callback(Output("qubit-fig", "figure"),
+# ----------------------------- callbacks: qubit view -------------------------
+@app.callback(Output("qubit-status", "children"),
               Input("backend", "value"), Input("qubit", "value"),
               Input("dates", "start_date"), Input("dates", "end_date"))
-def update_qubit(backend, q, start, end):
-    return fig_qubit(backend, q, start[:10], end[:10])
+def qubit_status(backend, q, start, end):
+    return f"Qubit {q} on {backend} · {start[:10]} → {end[:10]}"
 
 
-@app.callback(Output("compare", "figure"),
-              Input("metric", "value"), Input("scale", "value"),
+@app.callback(Output("qubit-fig", "figure"), Output("glitch-table", "children"),
+              Input("view", "data"), Input("backend", "value"), Input("qubit", "value"),
+              Input("qubit-metrics", "value"), Input("metric", "value"), Input("scale", "value"),
               Input("dates", "start_date"), Input("dates", "end_date"))
-def update_compare(metric, scale, start, end):
-    return fig_compare(metric, scale == "log", start[:10], end[:10])
+def update_qubit(view, backend, q, shown, metric, scale, start, end):
+    if view != "qubit":
+        return no_update, no_update
+    start, end = start[:10], end[:10]
+    # selected metric first, then the rest in the canonical order
+    metrics = [metric] + [m for m in METRICS if m in (shown or []) and m != metric]
+    fig = fig_qubit(backend, q, metrics, metric, scale == "log", start, end)
+
+    _, g = filt(backend, start, end)
+    g = g[g.qubit == q].sort_values("t", ascending=False)
+    if g.empty:
+        table = html.P("No glitch events for this qubit in the date range.", style=SUB)
+    else:
+        th = dict(textAlign="left", padding="4px 6px", borderBottom=f"1px solid {GRID}",
+                  color=INK_2, fontWeight=600, position="sticky", top="0", background=SURFACE)
+        td = dict(padding="3px 6px", borderBottom=f"1px solid {GRID}")
+        rows = [html.Tr([
+            html.Td(r.t.strftime("%Y-%m-%d %H:%M"), style=td),
+            html.Td(METRICS[r.metric]["label"],
+                    style={**td, "fontWeight": 600 if r.metric == metric else 400}),
+            html.Td("▲" if r.direction == "up" else "▼", style=td),
+            html.Td(fmt(r.metric, r.value), style=td),
+            html.Td(fmt(r.metric, r.baseline), style={**td, "color": MUTED}),
+        ]) for r in g.itertuples()]
+        table = html.Div([
+            html.P(f"{len(g)} events · newest first", style=SUB),
+            html.Div(html.Table([
+                html.Thead(html.Tr([html.Th(h, style=th)
+                                    for h in ("Time", "Metric", "", "Value", "Baseline")])),
+                html.Tbody(rows)], style=dict(borderCollapse="collapse", fontSize="12px",
+                                              width="100%")),
+                style=dict(maxHeight=f"{fig.layout.height - 40}px", overflowY="auto")),
+        ])
+    return fig, table
+
+
+def _free_port(host, preferred, tries=20):
+    """Return `preferred` if nothing listens on it, else the next free port.
+    An old dashboard left running in the background keeps the port and makes the
+    browser show the OLD version, so say so loudly instead of failing quietly."""
+    import socket
+    for port in range(preferred, preferred + tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex((host, port)) != 0:
+                if port != preferred:
+                    print(f"\n  !! Port {preferred} is already in use (probably an older dashboard "
+                          f"still running).\n  !! Find it with:  ss -ltnp | grep {preferred}   "
+                          f"and stop it with  kill <pid>\n  !! Using port {port} instead.\n")
+                return port
+    sys.exit(f"No free port in {preferred}-{preferred + tries - 1}.")
 
 
 if __name__ == "__main__":
-    app.run(debug=False, host="127.0.0.1", port=8050)
+    import os
+    HOST = "127.0.0.1"
+    PORT = _free_port(HOST, int(os.environ.get("PORT", 8050)))
+    print(f"  Dashboard: http://{HOST}:{PORT}   (Ctrl+C to stop)")
+    app.run(debug=False, host=HOST, port=PORT)

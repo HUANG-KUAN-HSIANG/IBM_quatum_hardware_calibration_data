@@ -89,7 +89,7 @@ case "${1:-help}" in
         ;;
     dashboard)
         check_venv
-        echo -e "${BLUE}Starting interactive dashboard at http://127.0.0.1:8050 ...${NC}"
+        echo -e "${BLUE}Starting interactive dashboard (URL printed below) ...${NC}"
         echo "Press Ctrl+C to stop."
         "$PYTHON" dashboard.py
         ;;
