@@ -31,10 +31,10 @@ Final project analyzing historical calibration data of three IBM quantum compute
 
 **One row = one qubit of one backend at one snapshot**.
 
-* **Size:** 305,292 rows, 17 columns, 156 qubits per backend.
-* **Snapshots:** 649 (`ibm_fez`), 673 (`ibm_kingston`), 635 (`ibm_marrakesh`), i.e. 1,957 backend-snapshots ($1,957 \times 156 = 305,292$).
-* **Period:** 31 March 2026 to 27 September 2026 (180 days).
-* **Sampling:** the script queries the calibration active every 6 hours and keeps only distinct snapshots. Changes faster than 6 hours cannot be observed.
+- **Size:** 305,292 rows, 17 columns, 156 qubits per backend.
+- **Snapshots:** 649 (`ibm_fez`), 673 (`ibm_kingston`), 635 (`ibm_marrakesh`), i.e. 1,957 backend-snapshots ($1,957 \times 156 = 305,292$).
+- **Period:** 31 March 2026 to 27 September 2026 (180 days).
+- **Sampling:** the script queries the calibration active every 6 hours and keeps only distinct snapshots. Changes faster than 6 hours cannot be observed.
 
 ### Variable Meaning
 | Variable           | Meaning                                                      |
@@ -62,43 +62,48 @@ Requires Python 3.10 or newer.
   chmod +x run.sh
 ```
 
-2. Run the complete pipeline (Setup, analysis, plots, dashboard data):
+2. Run the complete pipeline and launch the dashboard:
 ```bash
-./run.sh all
+./run.sh dashboard
 ```
 
 ### Individual Commands
 
-* **Setup virtual environment & dependencies:**
+- **Setup virtual environment & dependencies:**
 ```bash
 ./run.sh setup
 ```
 
 
-* **(Optional) Download data again:** *(Requires an IBM Quantum account with saved credentials. Never commit your API token.)*
+- **(Optional) Download data again:** *(Requires an IBM Quantum account with saved credentials. Never commit your API token.)*
 ```bash
 ./run.sh download
 ```
 
 
-* **(Optional) Download qubit connections:**
+- **(Optional) Download qubit connections:**
 ```bash
 ./run.sh fetch-coupling
 ```
 
 
-* **Clean data and compute summary statistics:**
+- **Clean data and compute summary statistics:**
 ```bash
 ./run.sh analyze
 ```
 
 
 *(Output goes to `ibm_summary/`: `ibm_calibration_clean.csv`, `summary.txt` and several CSV tables for T1/T2 windows, high-error qubits, and glitches.)*
-* **Draw the figures:**
+- **Draw the figures:**
 ```bash
 ./run.sh plot
 ```
 *(Figures are saved in `figures/`)*
+
+- **Run the full analysis pipeline without launching the dashboard:**
+```bash
+./run.sh all
+```
 
 ## Dashboard
 
@@ -120,21 +125,14 @@ An interactive dashboard to explore the calibration data of the three chips. It 
 
 ### Run the dashboard
 
-1. Prepare dashboard data:
-
-```bash
-./run.sh prepare-dashboard
-```
-
-2. Run the dashboard:
 ```bash
 ./run.sh dashboard
 ```
-Then open the URL it prints (normally `http://127.0.0.1:8050`) in a browser. Stop it with `Ctrl+C`.
+This command automatically sets up the virtual environment, processes the data, generates figures, prepares dashboard assets, and starts the server. Open the URL it prints (normally `http://127.0.0.1:8050`) in a browser. Stop it with `Ctrl+C`.
 
 - If port 8050 is already taken (for example by an older dashboard still running in the background, which would show you the old version), the dashboard warns you and moves to the next free port. Use `PORT=8060 ./run.sh dashboard` to choose a port.
 
-- To rebuild `dashboard_data/` (for example after downloading new data), re-run the command: `./run.sh prepare-dashboard`.
+- To rebuild `dashboard_data/` manually (for example after downloading new data), run: `./run.sh prepare-dashboard`.
 
 ### What the dashboard shows
 
@@ -155,18 +153,18 @@ The dashboard has three views, each about one screen high: **Overview → Backen
 
 ## Methods in Brief
 
-* **Cleaning:** Drop duplicates, convert T1/T2 to microseconds, flag impossible values (for example T2 > 2 x T1), drop the unit columns.
-* **Q1 (stability):** Per backend and per window (30/60/90/180 days back from the last snapshot), the per-qubit coefficient of variation of T1 and T2 and the trend of the backend median.
-* **Q2 (spatial clustering):** A qubit is "high-error" if its mean readout error is above median + 3 x MAD within its backend. A permutation test (10,000 shuffles) compares the number of adjacent high-error pairs on the coupling map with chance.
-* **Q3 (glitches):** A value that differs from the rolling median of the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch.
+- **Cleaning:** Drop duplicates, convert T1/T2 to microseconds, flag impossible values (for example T2 > 2 x T1), drop the unit columns.
+- **Q1 (stability):** Per backend and per window (30/60/90/180 days back from the last snapshot), the per-qubit coefficient of variation of T1 and T2 and the trend of the backend median.
+- **Q2 (spatial clustering):** A qubit is "high-error" if its mean readout error is above median + 3 x MAD within its backend. A permutation test (10,000 shuffles) compares the number of adjacent high-error pairs on the coupling map with chance.
+- **Q3 (glitches):** A value that differs from the rolling median of the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch.
 
 ## Known Limitations
 
-* Snapshots are sampled every 6 hours, so glitches shorter than that are invisible.
-* IBM calibrates when its hourly monitoring detects drift, not on a fixed schedule (IBM documentation).
-* T1/T2 values close to 0 and readout errors around 0.4-0.5 look like failed measurements and should be treated separately.
-* Some changes affect a whole chip at once (for example in May on ibm_fez and ibm_kingston), so qubit-level glitches and chip-wide events should be separated. The current glitch detection (Q3) is preliminary.
-* `readout_error` is essentially the average of the two measurement-error columns, so they are strongly correlated by construction.
+- Snapshots are sampled every 6 hours, so glitches shorter than that are invisible.
+- IBM calibrates when its hourly monitoring detects drift, not on a fixed schedule (IBM documentation).
+- T1/T2 values close to 0 and readout errors around 0.4-0.5 look like failed measurements and should be treated separately.
+- Some changes affect a whole chip at once (for example in May on ibm_fez and ibm_kingston), so qubit-level glitches and chip-wide events should be separated. The current glitch detection (Q3) is preliminary.
+- `readout_error` is essentially the average of the two measurement-error columns, so they are strongly correlated by construction.
 
 ## Data Source
 
