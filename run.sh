@@ -23,7 +23,7 @@ print_help() {
     echo "  analyze           Clean data and compute summary statistics/reports"
     echo "  plot              Generate analysis figures (saved in figures/)"
     echo "  prepare-dashboard Pre-compute data for the interactive dashboard"
-    echo "  dashboard         Launch the interactive Plotly Dash dashboard"
+    echo "  dashboard         Run full pipeline and launch the interactive dashboard"
     echo "  all               Run setup, analysis, plotting, and dashboard preparation"
     echo "  help              Display this help message"
     echo ""
@@ -88,9 +88,17 @@ case "${1:-help}" in
         echo -e "${GREEN}Dashboard data ready in dashboard_data/.${NC}"
         ;;
     dashboard)
-        check_venv
+        echo -e "${BLUE}Running full pipeline automatically...${NC}"
+        "$0" setup
+        if [ -f "ibm_calibration_history.csv" ]; then
+            "$0" analyze
+        fi
+        "$0" plot
+        "$0" prepare-dashboard
+        
         echo -e "${BLUE}Starting interactive dashboard (URL printed below) ...${NC}"
         echo "Press Ctrl+C to stop."
+        check_venv
         "$PYTHON" dashboard.py
         ;;
     all)
