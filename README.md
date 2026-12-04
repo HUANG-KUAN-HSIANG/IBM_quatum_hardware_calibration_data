@@ -133,7 +133,9 @@ An interactive dashboard to explore the calibration data of the three chips. It 
 ```bash
 ./run.sh dashboard
 ```
-This command automatically sets up the virtual environment, processes the data, generates figures, prepares dashboard assets, and starts the server. Open the URL it prints (normally `http://127.0.0.1:8050`) in a browser. Stop it with `Ctrl+C`.
+This command automatically sets up the virtual environment, processes the data, generates figures, prepares dashboard assets, starts the server and **opens the dashboard in your default browser automatically**. If no browser opens (for example on a remote machine), open the URL it prints (normally `http://127.0.0.1:8050`). Stop it with `Ctrl+C`.
+
+- To start the server without opening a browser: `NO_BROWSER=1 ./run.sh dashboard`.
 
 - If port 8050 is already taken (for example by an older dashboard still running in the background, which would show you the old version), the dashboard warns you and moves to the next free port. Use `PORT=8060 ./run.sh dashboard` to choose a port.
 

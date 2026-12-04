@@ -809,5 +809,12 @@ if __name__ == "__main__":
     import os
     HOST = "127.0.0.1"
     PORT = _free_port(HOST, int(os.environ.get("PORT", 8050)))
-    print(f"  Dashboard: http://{HOST}:{PORT}   (Ctrl+C to stop)")
+    URL = f"http://{HOST}:{PORT}"
+    print(f"  Dashboard: {URL}   (Ctrl+C to stop)")
+    # Open the dashboard in the default browser once the server is up, so one
+    # command is enough to see it. Set NO_BROWSER=1 to turn this off.
+    if os.environ.get("NO_BROWSER") != "1":
+        import threading
+        import webbrowser
+        threading.Timer(1.5, lambda: webbrowser.open(URL)).start()
     app.run(debug=False, host=HOST, port=PORT)
