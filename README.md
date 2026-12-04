@@ -145,7 +145,7 @@ The dashboard has three views, each about one screen high: **Overview → Backen
 | ---- | ---------------- | ------------- |
 | **Overview** | Start page, or the *Overview* crumb | One card per backend (median, 10th–90th percentile and glitch count of the selected metric). The **backend comparison** chart shows the daily median per backend, with the 10th–90th percentile across qubits as a band. A **worst qubits across the fleet** list ranks the ten worst qubits of all three backends together. |
 | **Backend** | Click a backend card, or change *Backend* in this view | Tiles for the selected metric on that backend: median, spread, worst qubit and glitch events. The **chip map** shows the 156 qubits placed by their physical connections (same layout as `fig1`), either as the median over the date range or for a **single day**. Drag the slider to pick a day, **Play** steps through the days, and **Range median** goes back. The **qubit × day heatmap** sits next to it: horizontal streaks are qubits that stay bad or good, and vertical stripes are events that hit the whole chip at once. |
-| **Qubit** | Click a qubit on the chip map, a row of the heatmap, the *worst qubit* tile, or a row of the fleet list | The selected metric (always first) and any other ticked metrics for one qubit over time against the chip median, with glitch events marked as triangles, plus a table of that qubit's glitch events. |
+| **Qubit** | Click a qubit on the chip map, a row of the heatmap, the *worst qubit* tile, or a row of the fleet list | The selected metric (always first) and any other ticked metrics for one qubit over time against the chip median, with glitch events (jumps relative to the chip median) marked as triangles, plus a table of that qubit's glitch events with the value and the expected value. |
 
 - Glitch detection covers T1, T2 and readout error only. For the other metrics the glitch tiles say so instead of showing 0.
 
@@ -156,14 +156,14 @@ The dashboard has three views, each about one screen high: **Overview → Backen
 - **Cleaning:** Drop duplicates, convert T1/T2 to microseconds, flag impossible values (for example T2 > 2 x T1), drop the unit columns.
 - **Q1 (stability):** Per backend and per window (30/60/90/180 days back from the last snapshot), the per-qubit coefficient of variation of T1 and T2 and the trend of the backend median.
 - **Q2 (spatial clustering):** A qubit is "high-error" if its mean readout error is above median + 3 x MAD within its backend. A permutation test (10,000 shuffles) compares the number of adjacent high-error pairs on the coupling map with chance.
-- **Q3 (glitches):** A value that differs from the rolling median of the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch.
+- **Q3 (glitches):** Step 1: each value is divided by the chip median of the same backend and snapshot (the median of all 156 qubits), so a change that hits the whole chip at once cancels out and only changes of a single qubit remain. Step 2: a ratio that differs from its rolling median over the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch. The *expected* value shown in the dashboard is that rolling median times the chip median.
 
 ## Known Limitations
 
 - Snapshots are sampled every 6 hours, so glitches shorter than that are invisible.
 - IBM calibrates when its hourly monitoring detects drift, not on a fixed schedule (IBM documentation).
 - T1/T2 values close to 0 and readout errors around 0.4-0.5 look like failed measurements and should be treated separately.
-- Some changes affect a whole chip at once (for example in May on ibm_fez and ibm_kingston), so qubit-level glitches and chip-wide events should be separated. The current glitch detection (Q3) is preliminary.
+- Some changes affect a whole chip at once (for example in May on ibm_fez and ibm_kingston). Because glitches are measured relative to the chip median, these are not counted as glitches of every qubit; they are not reported separately yet. The thresholds of the glitch detection (Q3) are preliminary.
 - `readout_error` is essentially the average of the two measurement-error columns, so they are strongly correlated by construction.
 
 ## Data Source

@@ -306,7 +306,7 @@ def fig_qubit(backend, qubit, metrics, focus, log, start, end):
                 marker=dict(symbol=sym, size=9, color=INK, line=dict(color="white", width=1)),
                 customdata=gg.baseline,
                 hovertemplate="glitch %{x|%Y-%m-%d %H:%M}<br>value: %{y:.4g}"
-                              "<br>baseline: %{customdata:.4g}<extra></extra>"), row=i, col=1)
+                              "<br>expected (vs. chip): %{customdata:.4g}<extra></extra>"), row=i, col=1)
         use_log = log if m == focus else METRICS[m]["log"]
         if use_log:
             fig.update_yaxes(type="log", dtick=1, row=i, col=1)
@@ -467,7 +467,9 @@ page_qubit = page(
          "auto")],
     html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
         card("Time series", "Daily median of this qubit vs. the chip median. "
-                            "Triangles = glitch events (sudden jumps detected by summarize_ibm.py).",
+                            "Triangles = glitch events: sudden jumps of this qubit relative to the chip "
+                            "median (a change of the whole chip is not a glitch), detected by "
+                            "summarize_ibm.py.",
              graph("qubit-fig"), style=dict(flex="3 1 600px", minWidth="0")),
         card("Glitch events", None, html.Div(id="glitch-table"),
              style=dict(flex="1 1 300px", minWidth="0")),
@@ -759,7 +761,7 @@ def update_qubit(view, backend, q, shown, metric, scale, start, end):
             html.P(f"{len(g)} events · newest first", style=SUB),
             html.Div(html.Table([
                 html.Thead(html.Tr([html.Th(h, style=th)
-                                    for h in ("Time", "Metric", "", "Value", "Baseline")])),
+                                    for h in ("Time", "Metric", "", "Value", "Expected")])),
                 html.Tbody(rows)], style=dict(borderCollapse="collapse", fontSize="12px",
                                               width="100%")),
                 style=dict(maxHeight=f"{fig.layout.height - 40}px", overflowY="auto")),

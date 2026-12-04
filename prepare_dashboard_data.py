@@ -8,6 +8,7 @@ Run once (needs the cleaned CSV produced by summarize_ibm.py):
 Inputs
     ibm_summary/ibm_calibration_clean.csv   one row per (backend, snapshot, qubit), ~305k rows
     ibm_summary/glitches.csv                glitch events detected by summarize_ibm.py
+                                            (jumps relative to the chip median)
     coupling_map.csv                        qubit connections (backend, q1, q2)
 
 Outputs in dashboard_data/

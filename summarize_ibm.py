@@ -13,7 +13,7 @@ Outputs (in --outdir, default ./ibm_summary)
     summary.txt                  everything printed to the terminal
     t1t2_windows.csv             Q1: T1/T2 stability per backend x window
     high_error_qubits.csv        Q2: per-qubit mean error + high-error flag
-    glitches.csv                 Q3: every detected glitch event
+    glitches.csv                 Q3: every detected glitch event (relative to the chip median)
     glitch_rates.csv             Q3: glitch counts per backend x metric
 
 Only needs pandas + numpy (qiskit_ibm_runtime only for --fetch-coupling).
@@ -31,7 +31,7 @@ WINDOWS_DAYS = [30, 60, 90, 180]
 METRICS = ["T1", "T2", "readout_error"]       # variables used for the 3 questions
 HIGH_ERR_METRIC = "readout_error"
 HIGH_ERR_MAD_K = 3.0                          # high error = median + K * MAD (across qubits)
-GLITCH_WINDOW = 14                            # snapshots in the rolling baseline
+GLITCH_WINDOW = 14                            # snapshots in the rolling baseline (of the chip ratio)
 GLITCH_MIN_PERIODS = 7
 GLITCH_Z = 5.0                                # robust z-score threshold
 GLITCH_MIN_REL_CHANGE = 0.30                  # and at least 30% away from baseline
@@ -347,16 +347,22 @@ def high_error(df, outdir, coupling_path):
 
 # ----------------------------- 5. Q3: glitches ------------------------------
 def glitches(df, outdir):
-    section("5. Q3  GLITCHES (sudden spikes vs. a qubit's own recent baseline)")
-    out(f"Glitch = value differs from the rolling median of the previous {GLITCH_WINDOW} snapshots by "
-        f"robust z > {GLITCH_Z} AND > {GLITCH_MIN_REL_CHANGE:.0%} relative change.")
+    section("5. Q3  GLITCHES (sudden jumps of one qubit relative to the rest of its chip)")
+    out("Step 1: each value is divided by the chip median of the same backend and snapshot, so "
+        "changes that hit the whole chip at once cancel out and only qubit-level changes remain.")
+    out(f"Step 2: glitch = this ratio differs from its rolling median over the previous {GLITCH_WINDOW} "
+        f"snapshots by robust z > {GLITCH_Z} AND > {GLITCH_MIN_REL_CHANGE:.0%} relative change.")
     out("CAUTION: IBM publishes about one calibration per day, so this finds jumps between "
         "consecutive calibrations, not spikes inside a day.\n")
 
     events = []
     for m in [c for c in METRICS if c in df.columns]:
-        for (b, q), g in df.groupby(["backend", "qubit"]):
-            s = g.set_index("snapshot_time")[m].dropna()
+        # step 1: ratio = value / chip median of the same snapshot (chip-wide changes cancel out)
+        chip = df.groupby(["backend", "snapshot_time"])[m].transform("median")
+        ratio = df[m] / chip.where(chip > 0)
+        for (b, q), g in df.assign(_ratio=ratio, _chip=chip).groupby(["backend", "qubit"]):
+            g = g.set_index("snapshot_time")
+            s = g["_ratio"].dropna()           # step 2 works on the ratio, not the raw value
             if len(s) < GLITCH_MIN_PERIODS + 1:
                 continue
             prev = s.shift(1)
@@ -368,8 +374,12 @@ def glitches(df, outdir):
             rel = (s - base) / base.abs()
             hit = (z.abs() > GLITCH_Z) & (rel.abs() > GLITCH_MIN_REL_CHANGE)
             for t in s.index[hit.fillna(False)]:
+                chip_t = g.at[t, "_chip"]
                 events.append({"backend": b, "qubit": q, "metric": m, "snapshot_time": t,
-                               "value": s[t], "baseline": base[t], "rel_change": rel[t],
+                               # value in the original unit; baseline = expected value
+                               # (baseline ratio x chip median at that snapshot)
+                               "value": g.at[t, m], "baseline": base[t] * chip_t,
+                               "chip_median": chip_t, "rel_change": rel[t],
                                "robust_z": z[t], "direction": "up" if rel[t] > 0 else "down"})
     ev = pd.DataFrame(events)
     ev.to_csv(outdir / "glitches.csv", index=False)
