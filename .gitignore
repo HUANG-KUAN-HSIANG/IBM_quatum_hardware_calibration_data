@@ -14,6 +14,5 @@ venv/
 
 # System / editor files
 .DS_Store
-.vscode/*
-!.vscode/settings.json
+.vscode/
 .ipynb_checkpoints/

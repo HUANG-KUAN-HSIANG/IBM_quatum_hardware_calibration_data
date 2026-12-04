@@ -96,7 +96,7 @@ case "${1:-help}" in
         "$0" plot
         "$0" prepare-dashboard
         
-        echo -e "${BLUE}Starting interactive dashboard - it opens in your browser automatically ...${NC}"
+        echo -e "${BLUE}Starting interactive dashboard (URL printed below) ...${NC}"
         echo "Press Ctrl+C to stop."
         check_venv
         "$PYTHON" dashboard.py
