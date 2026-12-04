@@ -16,12 +16,13 @@ Final project analyzing historical calibration data of three IBM quantum compute
 | `get_ibm.py` | Downloads the calibration history from IBM Quantum and saves it as `ibm_calibration_history.csv`. Needs an IBM Quantum account. |
 | `summarize_ibm.py` | Checks data quality, cleans the data, and prints/saves the summary statistics for the three research questions. Can also download the qubit connections (`--fetch-coupling`). |
 | `plot_ibm.py` | Draws the figures: chip maps, feature distributions, qubit-by-time heatmaps, correlation matrices. |
+| `common.py` | Shared by all scripts: colors, metric definitions, the color-range rule, the heavy-hex chip layout, and detection of chip-wide events (stale data, chip-wide shifts). |
 | `coupling_map.csv` | Qubit connections (`backend,q1,q2`) of the three chips. |
 | `ibm_calibration_history.csv` | Raw dataset (about 44 MB), so you can run the analysis without an IBM account. |
 | `figures/` | PNG figures produced by `plot_ibm.py` (chip maps, distributions, heatmaps, correlations). |
 | `dashboard.py` | Interactive Plotly Dash dashboard for exploring the data (see [Dashboard](#dashboard)). |
 | `prepare_dashboard_data.py` | Builds the small data files in `dashboard_data/` that the dashboard reads. |
-| `dashboard_data/` | Pre-computed dashboard data (about 1.8 MB): daily medians per qubit, glitch events, chip layout. |
+| `dashboard_data/` | Pre-computed dashboard data (about 6 MB): daily medians and every distinct calibration per qubit, chip medians, glitch events, chip-wide events, chip layout. |
 | `requirements.txt` | Python packages needed. |
 | `.gitignore` | Keeps credentials, caches and generated folders out of the repository. |
 
@@ -93,7 +94,7 @@ Requires Python 3.10 or newer.
 ```
 
 
-*(Output goes to `ibm_summary/`: `ibm_calibration_clean.csv`, `summary.txt` and several CSV tables for T1/T2 windows, high-error qubits, and glitches.)*
+*(Output goes to `ibm_summary/`: `ibm_calibration_clean.csv`, `summary.txt` and several CSV tables for T1/T2 windows, high-error qubits, chip-wide events (`chip_events.csv`) and glitches.)*
 - **Draw the figures:**
 ```bash
 ./run.sh plot
@@ -121,7 +122,11 @@ An interactive dashboard to explore the calibration data of the three chips. It 
 
 - `init_error` (77% missing) and the unit columns are left out.
 
+- The Qubit view can also show **every calibration** (each distinct value, as a step line, from `calib.csv.gz`) instead of the daily median, so short jumps and glitch markers line up with the curve.
+
 - Glitch events come from `summarize_ibm.py`; when the same calibration value is repeated over several snapshots, it is counted as one event.
+
+- Chip-wide events come from `summarize_ibm.py` (`chip_events.csv`) and are drawn in every view: **stale data** (gray) and **chip-wide shifts** of the selected metric (amber).
 
 ### Run the dashboard
 
@@ -149,21 +154,25 @@ The dashboard has three views, each about one screen high: **Overview → Backen
 
 - Glitch detection covers T1, T2 and readout error only. For the other metrics the glitch tiles say so instead of showing 0.
 
-- Colors use one fixed range per backend and metric (2nd-98th percentile over the whole period), so colors stay comparable when moving the slider or changing dates.
+- Colors use **one fixed range per metric** for all backends, days and figures (static PNGs included): the 2nd–98th percentile of all per-qubit daily medians over the whole period (`common.color_range`). The same color always means the same value; values outside the range use the end colors.
+- The chip map shows the qubits on the physical **heavy-hex lattice** (rows of qubits joined by bridge qubits), derived from the coupling map in `common.chip_layout`; the static `fig1` uses the same layout.
+- Days without data are shown as gray columns in the heatmaps (static and dashboard), so the time axis is never compressed.
 
 ## Methods in Brief
 
 - **Cleaning:** Drop duplicates, convert T1/T2 to microseconds, flag impossible values (for example T2 > 2 x T1), drop the unit columns.
 - **Q1 (stability):** Per backend and per window (30/60/90/180 days back from the last snapshot), the per-qubit coefficient of variation of T1 and T2 and the trend of the backend median.
 - **Q2 (spatial clustering):** A qubit is "high-error" if its mean readout error is above median + 3 x MAD within its backend. A permutation test (10,000 shuffles) compares the number of adjacent high-error pairs on the coupling map with chance.
-- **Q3 (glitches):** A value that differs from the rolling median of the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch.
+- **Chip-wide events:** *Stale data* = the chip reports exactly the same calibration (≥ 95% of qubits unchanged) for ≥ 3 days over ≥ 8 snapshots (found 6–13 May 2026 on all three chips). *Chip-wide shift* = the chip's daily median differs from its centered 61-day rolling median by more than 20% (T1, T2) or 40% (readout error) for ≥ 3 days (e.g. T1 −28% on ibm_fez and −32% on ibm_kingston from 15 May).
+- **Q3 (glitches):** Each value is first divided by the chip median of the same snapshot, so chip-wide changes cancel out. A ratio that differs from its rolling median over the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch.
 
 ## Known Limitations
 
 - Snapshots are sampled every 6 hours, so glitches shorter than that are invisible.
 - IBM calibrates when its hourly monitoring detects drift, not on a fixed schedule (IBM documentation).
 - T1/T2 values close to 0 and readout errors around 0.4-0.5 look like failed measurements and should be treated separately.
-- Some changes affect a whole chip at once (for example in May on ibm_fez and ibm_kingston), so qubit-level glitches and chip-wide events should be separated. The current glitch detection (Q3) is preliminary.
+- Some changes affect a whole chip at once (for example in May on ibm_fez and ibm_kingston). They are now detected separately as chip-wide events, and glitches are measured relative to the chip median; the thresholds are still preliminary.
+- During stale-data periods the reported values are old calibrations, not new measurements.
 - `readout_error` is essentially the average of the two measurement-error columns, so they are strongly correlated by construction.
 
 ## Data Source

@@ -13,7 +13,8 @@ Outputs (in --outdir, default ./ibm_summary)
     summary.txt                  everything printed to the terminal
     t1t2_windows.csv             Q1: T1/T2 stability per backend x window
     high_error_qubits.csv        Q2: per-qubit mean error + high-error flag
-    glitches.csv                 Q3: every detected glitch event
+    chip_events.csv              chip-wide events: stale data periods + chip-wide shifts
+    glitches.csv                 Q3: every detected glitch event (relative to the chip median)
     glitch_rates.csv             Q3: glitch counts per backend x metric
 
 Only needs pandas + numpy (qiskit_ibm_runtime only for --fetch-coupling).
@@ -25,6 +26,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from common import SHIFT_THRESHOLD, SHIFT_WINDOW_DAYS, STALE_MIN_DAYS, detect_chip_events
 
 # ----------------------------- config ---------------------------------------
 WINDOWS_DAYS = [30, 60, 90, 180]
@@ -345,18 +348,35 @@ def high_error(df, outdir, coupling_path):
         "With few high-error qubits the test has low power.")
 
 
+# ----------------------------- 4b. chip-wide events -------------------------
+def chip_events(df, outdir):
+    section("4b. CHIP-WIDE EVENTS (stale data, chip-wide shifts)")
+    out(f"Stale = the same calibration is reported for >= {STALE_MIN_DAYS:g} days (not new measurements).")
+    out(f"Shift = chip daily median differs from its centered {SHIFT_WINDOW_DAYS}-day rolling median by "
+        + ", ".join(f"{m} > {t:.0%}" for m, t in SHIFT_THRESHOLD.items()) + " for >= 3 days.\n")
+    ev = detect_chip_events(df)
+    ev.to_csv(outdir / "chip_events.csv", index=False)
+    out(df_str(ev, index=False) if len(ev) else "No chip-wide events found.")
+    return ev
+
+
 # ----------------------------- 5. Q3: glitches ------------------------------
 def glitches(df, outdir):
-    section("5. Q3  GLITCHES (sudden spikes vs. a qubit's own recent baseline)")
-    out(f"Glitch = value differs from the rolling median of the previous {GLITCH_WINDOW} snapshots by "
-        f"robust z > {GLITCH_Z} AND > {GLITCH_MIN_REL_CHANGE:.0%} relative change.")
+    section("5. Q3  GLITCHES (sudden spikes of one qubit relative to the rest of its chip)")
+    out("Each value is first divided by the chip median of the same snapshot, so changes that hit "
+        "the whole chip at once (see section 4b) cancel out and only qubit-level jumps remain.")
+    out(f"Glitch = this ratio differs from its rolling median over the previous {GLITCH_WINDOW} snapshots "
+        f"by robust z > {GLITCH_Z} AND > {GLITCH_MIN_REL_CHANGE:.0%} relative change.")
     out("CAUTION: IBM publishes about one calibration per day, so this finds jumps between "
         "consecutive calibrations, not spikes inside a day.\n")
 
     events = []
     for m in [c for c in METRICS if c in df.columns]:
-        for (b, q), g in df.groupby(["backend", "qubit"]):
-            s = g.set_index("snapshot_time")[m].dropna()
+        chip = df.groupby(["backend", "snapshot_time"])[m].transform("median")
+        ratio_all = df[m] / chip.where(chip > 0)
+        for (b, q), g in df.assign(_ratio=ratio_all, _chip=chip).groupby(["backend", "qubit"]):
+            g = g.set_index("snapshot_time").dropna(subset=[m, "_ratio"])
+            s, chip_q = g["_ratio"], g["_chip"]
             if len(s) < GLITCH_MIN_PERIODS + 1:
                 continue
             prev = s.shift(1)
@@ -369,7 +389,8 @@ def glitches(df, outdir):
             hit = (z.abs() > GLITCH_Z) & (rel.abs() > GLITCH_MIN_REL_CHANGE)
             for t in s.index[hit.fillna(False)]:
                 events.append({"backend": b, "qubit": q, "metric": m, "snapshot_time": t,
-                               "value": s[t], "baseline": base[t], "rel_change": rel[t],
+                               "value": g.at[t, m], "baseline": base[t] * chip_q[t],
+                               "chip_median": chip_q[t], "rel_change": rel[t],
                                "robust_z": z[t], "direction": "up" if rel[t] > 0 else "down"})
     ev = pd.DataFrame(events)
     ev.to_csv(outdir / "glitches.csv", index=False)
@@ -421,6 +442,7 @@ def main():
 
     t1t2_windows(df, outdir)
     high_error(df, outdir, args.coupling)
+    chip_events(df, outdir)
     glitches(df, outdir)
 
     (outdir / "summary.txt").write_text("\n".join(out.lines), encoding="utf-8")

@@ -29,50 +29,12 @@ import plotly.graph_objects as go
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
 from plotly.subplots import make_subplots
 
+from common import (BACKEND_COLORS, BACKENDS, FONT, GRID, INK, INK_2, LOG_FLOOR, METRICS, MUTED,
+                    NODATA, PAGE, PROB_METRICS, SHIFT_COLOR, STALE_COLOR, SURFACE, all_days,
+                    color_range, events_for, mlabel)
+
 DATA = Path(__file__).resolve().parent / "dashboard_data"
-
-# ----------------------------- style -----------------------------------------
-BACKENDS = ["ibm_fez", "ibm_kingston", "ibm_marrakesh"]
-BACKEND_COLORS = {            # same categorical order as plot_ibm.py
-    "ibm_fez": "#2a78d6",
-    "ibm_kingston": "#eb6834",
-    "ibm_marrakesh": "#1baf7a",
-}
-INK, INK_2, MUTED, GRID, SURFACE, PAGE = "#0b0b0b", "#52514e", "#8a8984", "#e6e5e1", "#ffffff", "#f6f5f2"
 ACCENT = "#2a78d6"
-FONT = "Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
-
-LOG_FLOOR = 1e-4              # probabilities can be exactly 0; clip before log10
-
-# One-hue sequential scales, trimmed so the lightest step is still a visible tint
-# (pure white would be confused with "no data").
-SEQ_BLUE = [[0, "#d4e4f7"], [0.5, "#5b9bd9"], [1, "#0b3d7a"]]
-SEQ_ORANGE = [[0, "#fde0c8"], [0.5, "#f08a4b"], [1, "#8a2c06"]]
-SEQ_PURPLE = [[0, "#e4dcf3"], [0.5, "#9a7fd0"], [1, "#43257f"]]
-
-METRICS = {
-    # key: label, unit, log by default, colorscale, which direction is better, description
-    "T1": dict(label="T1", unit="µs", log=False, cmap=SEQ_BLUE, better="high",
-               desc="Relaxation time (longer is better)"),
-    "T2": dict(label="T2", unit="µs", log=False, cmap=SEQ_BLUE, better="high",
-               desc="Dephasing time (longer is better)"),
-    "readout_error": dict(label="Readout error", unit="", log=True, cmap=SEQ_ORANGE, better="low",
-                          desc="Probability of a wrong measurement (lower is better)"),
-    "prob_meas0_prep1": dict(label="P(meas 0 | prep 1)", unit="", log=True, cmap=SEQ_ORANGE,
-                             better="low",
-                             desc="Prepared |1>, measured 0 - mostly decay during readout"),
-    "prob_meas1_prep0": dict(label="P(meas 1 | prep 0)", unit="", log=True, cmap=SEQ_ORANGE,
-                             better="low",
-                             desc="Prepared |0>, measured 1 - thermal excitation / misassignment"),
-    "readout_length": dict(label="Readout length", unit="ns", log=False, cmap=SEQ_PURPLE,
-                           better=None, desc="Duration of the measurement pulse"),
-}
-PROB_METRICS = {"readout_error", "prob_meas0_prep1", "prob_meas1_prep0"}
-
-
-def mlabel(m):
-    u = METRICS[m]["unit"]
-    return f"{METRICS[m]['label']} ({u})" if u else METRICS[m]["label"]
 
 
 def fmt(metric, v):
@@ -88,28 +50,31 @@ if not (DATA / "daily.csv.gz").exists():
     sys.exit("dashboard_data/ not found - run `python prepare_dashboard_data.py` first.")
 
 DAILY = pd.read_csv(DATA / "daily.csv.gz")
+CALIB = pd.read_csv(DATA / "calib.csv.gz")            # every distinct calibration per qubit
+CALIB["t"] = pd.to_datetime(CALIB["snapshot_time"])
+CHIP = pd.read_csv(DATA / "chip.csv.gz")              # chip median per snapshot
+CHIP["t"] = pd.to_datetime(CHIP["snapshot_time"])
+EVENTS = pd.read_csv(DATA / "events.csv") if (DATA / "events.csv").exists() else pd.DataFrame(
+    columns=["backend", "kind", "metric", "start", "end", "days", "rel_change", "note"])
 GLITCH = pd.read_csv(DATA / "glitches.csv.gz")
 GLITCH["t"] = pd.to_datetime(GLITCH["snapshot_time"])
 LAYOUT = pd.read_csv(DATA / "layout.csv").set_index("qubit")
 EDGES = pd.read_csv(DATA / "edges.csv")
 
-DATES = sorted(DAILY["date"].unique())          # ISO strings, union over backends
+DATES = all_days(DAILY["date"].min(), DAILY["date"].max())   # every calendar day, gaps included
 QUBITS = list(range(156))
 GLITCH_METRICS = set(GLITCH.metric.unique())    # glitch detection only covers some metrics
 
 
-# Fixed color range per (backend, metric): 2nd-98th percentile over the whole
-# period, so colors stay comparable while moving the day slider.
-def _range(series, log):
-    v = series.dropna().to_numpy()
-    if log:
-        v = np.log10(np.clip(v, LOG_FLOOR, None))
-    lo, hi = np.percentile(v, [2, 98])
-    return float(lo), float(hi if hi > lo else lo + 1e-9)
+# Fixed color range per metric (common.color_range: P2-P98 of the daily per-qubit
+# medians of all three backends over the whole period) - the same rule as the static
+# figures, so a color means the same value on every backend, day and figure.
+def _range(m, log):
+    lo, hi = color_range(DAILY[m], log)
+    return (float(np.log10(lo)), float(np.log10(hi))) if log else (lo, hi)
 
 
-CRANGE = {(b, m, lg): _range(DAILY.loc[DAILY.backend == b, m], lg)
-          for b in BACKENDS for m in METRICS for lg in (False, True)}
+CRANGE = {(m, lg): _range(m, lg) for m in METRICS for lg in (False, True)}
 
 
 # Edge coordinates (union of couplers of one backend), built once per backend
@@ -146,8 +111,9 @@ def colorbar(metric, log, lo, hi):
 
 def base_layout(fig, **kw):
     kw.setdefault("margin", dict(l=50, r=20, t=10, b=40))
+    kw.setdefault("plot_bgcolor", SURFACE)
     fig.update_layout(template="plotly_white", font=dict(family=FONT, size=11, color=INK_2),
-                      paper_bgcolor=SURFACE, plot_bgcolor=SURFACE,
+                      paper_bgcolor=SURFACE,
                       hoverlabel=dict(bgcolor="white", font=dict(family=FONT, color=INK)), **kw)
     fig.update_xaxes(gridcolor=GRID, zeroline=False, linecolor=GRID)
     fig.update_yaxes(gridcolor=GRID, zeroline=False, linecolor=GRID)
@@ -176,6 +142,38 @@ def day_marks(lo, hi):
     return marks
 
 
+# ----------------------------- chip-wide events ------------------------------
+EVENT_STYLE = {"stale": (STALE_COLOR, "stale data"), "shift": (SHIFT_COLOR, "chip-wide shift")}
+
+
+def _events(backend, metric, start, end):
+    e = events_for(EVENTS, backend, metric)
+    return e[(e.end.str[:10] >= start) & (e.start.str[:10] <= end)]
+
+
+def add_event_bands(fig, backend, metric, start, end, label=True, **kw):
+    """Light background bands (time-series charts) for stale data and chip-wide shifts."""
+    for e in _events(backend, metric, start, end).itertuples():
+        color, name = EVENT_STYLE[e.kind]
+        text = dict(annotation_text=name, annotation_font=dict(size=10, color=color),
+                    annotation_position="top left" if e.kind == "stale" else "bottom left") \
+            if label else {}
+        fig.add_vrect(x0=pd.Timestamp(e.start), x1=pd.Timestamp(e.end), fillcolor=color,
+                      opacity=0.13, line_width=0, layer="below", **text, **kw)
+
+
+def add_event_strip(fig, backend, metric, start, end):
+    """Colored strip above a heatmap (bands on top of the cells would hide the colors)."""
+    for e in _events(backend, metric, start, end).itertuples():
+        color, _ = EVENT_STYLE[e.kind]
+        y0 = 1.055 if e.kind == "stale" else 1.01
+        x0, x1 = pd.Timestamp(e.start), pd.Timestamp(e.end)
+        fig.add_shape(type="rect", xref="x", yref="paper", x0=x0, x1=x1, y0=y0, y1=y0 + 0.035,
+                      fillcolor=color, line_width=0)
+        for x in (x0, x1):
+            fig.add_vline(x=x, line=dict(color=color, width=1, dash="dot"))
+
+
 # ----------------------------- figures ---------------------------------------
 def fig_compare(metric, log, start, end, sel_backend):
     d = DAILY[(DAILY.date >= start) & (DAILY.date <= end)]
@@ -201,6 +199,7 @@ def fig_compare(metric, log, start, end, sel_backend):
                                  hovertemplate=f"{b}: %{{y:.4g}} "
                                                "(10–90%: %{customdata[0]:.3g}–%{customdata[1]:.3g})"
                                                "<extra></extra>"))
+    add_event_bands(fig, sel_backend, metric, start, end)
     base_layout(fig, height=330, hovermode="x unified",
                 legend=dict(orientation="h", y=1.1, x=0, traceorder="normal"))
     fig.update_yaxes(title=f"{mlabel(metric)} across qubits", type="log" if log else "linear",
@@ -219,7 +218,7 @@ def fig_chip(backend, metric, log, start, end, mode, day, sel_q):
         title_txt = f"Median over {start} → {end}"
     vals = vals.reindex(QUBITS)
     gcount = g.groupby("qubit").size().reindex(QUBITS, fill_value=0)
-    lo, hi = CRANGE[(backend, metric, log)]
+    lo, hi = CRANGE[(metric, log)]
     ex, ey = EDGE_XY[backend]
 
     have = vals.notna()
@@ -230,7 +229,7 @@ def fig_chip(backend, metric, log, start, end, mode, day, sel_q):
         q = vals.index[~have]
         fig.add_trace(go.Scatter(
             x=LAYOUT.loc[q, "x"], y=LAYOUT.loc[q, "y"], mode="markers", customdata=list(q),
-            marker=dict(size=13, color="#ecebe7", line=dict(color="#b9b8b2", width=1)),
+            marker=dict(size=13, color=NODATA, line=dict(color="#b9b8b2", width=1)),
             hovertemplate="Qubit %{customdata}<br>no data<extra></extra>", showlegend=False))
     q = vals.index[have]
     hover = [f"<b>Qubit {qq}</b><br>{mlabel(metric)}: {v:.4g}<br>glitch events: {gcount[qq]}"
@@ -256,8 +255,9 @@ def fig_chip(backend, metric, log, start, end, mode, day, sel_q):
 
 def fig_heatmap(backend, metric, log, start, end, sel_q, mode, day):
     d, _ = filt(backend, start, end)
-    piv = d.pivot(index="qubit", columns="date", values=metric).reindex(QUBITS)
-    lo, hi = CRANGE[(backend, metric, log)]
+    days = [x for x in DATES if start <= x <= end]          # missing days stay as gray columns
+    piv = d.pivot(index="qubit", columns="date", values=metric).reindex(index=QUBITS, columns=days)
+    lo, hi = CRANGE[(metric, log)]
     z = transform(piv.to_numpy(dtype=float), log)
     fig = go.Figure(go.Heatmap(
         z=z, x=pd.to_datetime(piv.columns), y=piv.index, customdata=piv.to_numpy(),
@@ -270,18 +270,31 @@ def fig_heatmap(backend, metric, log, start, end, sel_q, mode, day):
                       fillcolor="rgba(0,0,0,0)")
     if mode == "day":        # mark the day the chip map is showing
         fig.add_vline(x=pd.Timestamp(day), line=dict(color=INK, width=1.5, dash="dot"))
-    base_layout(fig, height=480, margin=dict(l=55, r=20, t=30, b=40))
+    add_event_strip(fig, backend, metric, start, end)
+    base_layout(fig, height=480, margin=dict(l=55, r=20, t=40, b=40), plot_bgcolor=NODATA)
     fig.update_yaxes(title="Qubit index", autorange="reversed", showgrid=False)
     fig.update_xaxes(showgrid=False)
     return fig
 
 
-def fig_qubit(backend, qubit, metrics, focus, log, start, end):
-    d, g = filt(backend, start, end)
-    d = d.assign(t=pd.to_datetime(d.date))
-    one = d[d.qubit == qubit]
-    chip = d.groupby("t")[metrics].median()
+def fig_qubit(backend, qubit, metrics, focus, log, start, end, resolution):
+    """resolution 'calib': every calibration as a step line (value holds until the next
+    calibration) against the chip median of each snapshot - glitch markers sit on the line.
+    resolution 'daily': daily medians, smoother but hides jumps inside a day."""
+    _, g = filt(backend, start, end)
     g = g[g.qubit == qubit]
+    t_lo, t_hi = pd.Timestamp(start), pd.Timestamp(end) + pd.Timedelta(days=1)
+    if resolution == "calib":
+        one = CALIB[(CALIB.backend == backend) & (CALIB.qubit == qubit)
+                    & (CALIB.t >= t_lo) & (CALIB.t < t_hi)]
+        chip = CHIP[(CHIP.backend == backend) & (CHIP.t >= t_lo) & (CHIP.t < t_hi)].set_index("t")
+        shape, qname = "hv", f"Qubit {qubit} (each calibration)"
+    else:
+        d, _ = filt(backend, start, end)
+        d = d.assign(t=pd.to_datetime(d.date))
+        one = d[d.qubit == qubit]
+        chip = d.groupby("t")[metrics].median()
+        shape, qname = "linear", f"Qubit {qubit} (daily median)"
     n = len(metrics)
     height = 130 * n + 110
     titles = [(f"<b>{mlabel(m)}</b>  ← selected metric" if m == focus else mlabel(m)) for m in metrics]
@@ -291,11 +304,12 @@ def fig_qubit(backend, qubit, metrics, focus, log, start, end):
     for i, m in enumerate(metrics, start=1):
         first = i == 1
         fig.add_trace(go.Scatter(x=chip.index, y=chip[m], mode="lines", name="Chip median",
-                                 line=dict(color=MUTED, width=1.5, dash="dot"),
+                                 line=dict(color=MUTED, width=1.3, dash="dot", shape=shape),
                                  legendgroup="chip", showlegend=first,
                                  hovertemplate="chip median: %{y:.4g}<extra></extra>"), row=i, col=1)
-        fig.add_trace(go.Scatter(x=one.t, y=one[m], mode="lines", name=f"Qubit {qubit} (daily median)",
-                                 line=dict(color=col, width=2.2 if m == focus else 1.6),
+        s1 = one[["t", m]].dropna()
+        fig.add_trace(go.Scatter(x=s1.t, y=s1[m], mode="lines", name=qname,
+                                 line=dict(color=col, width=2.0 if m == focus else 1.4, shape=shape),
                                  legendgroup="q", showlegend=first,
                                  hovertemplate=f"qubit {qubit}: %{{y:.4g}}<extra></extra>"), row=i, col=1)
         for direction, sym in (("up", "triangle-up"), ("down", "triangle-down")):
@@ -306,10 +320,11 @@ def fig_qubit(backend, qubit, metrics, focus, log, start, end):
                 marker=dict(symbol=sym, size=9, color=INK, line=dict(color="white", width=1)),
                 customdata=gg.baseline,
                 hovertemplate="glitch %{x|%Y-%m-%d %H:%M}<br>value: %{y:.4g}"
-                              "<br>baseline: %{customdata:.4g}<extra></extra>"), row=i, col=1)
+                              "<br>expected (vs. chip): %{customdata:.4g}<extra></extra>"), row=i, col=1)
         use_log = log if m == focus else METRICS[m]["log"]
         if use_log:
             fig.update_yaxes(type="log", dtick=1, row=i, col=1)
+    add_event_bands(fig, backend, focus, start, end, label=False, row="all", col=1)
     # make sure both glitch legend entries appear once if any glitch exists
     seen = set()
     for tr in fig.data:
@@ -420,7 +435,8 @@ page_overview = page(
              children=[tile(f"fleet-{b}", clickable=True) for b in BACKENDS]),
     html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
         card("Backend comparison", "Chip-wide median per day (line) and 10th–90th percentile across "
-                                   "the 156 qubits (band). The current backend is highlighted.",
+                                   "the 156 qubits (band). The current backend is highlighted; its "
+                                   "stale-data / chip-wide-shift periods are shaded.",
              graph("compare"), style=dict(flex="3 1 600px", minWidth="0")),
         card("Worst qubits across the fleet", None, html.Div(id="worst-list"),
              style=dict(flex="1 1 300px", minWidth="0")),
@@ -435,7 +451,7 @@ page_backend = page(
              children=[tile("bk-median"), tile("bk-spread"), tile("bk-worst", clickable=True),
                        tile("bk-glitch")]),
     html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
-        card("Chip map", "Qubits placed by their physical couplings. Gray = no data. "
+        card("Chip map", "Qubits on the physical heavy-hex lattice. Gray = no data. "
                          "Click a qubit to open it.",
              graph("chip"),
              html.Div(style=dict(display="flex", gap="8px", alignItems="center"), children=[
@@ -451,7 +467,8 @@ page_backend = page(
              dcc.Interval(id="tick", interval=350, disabled=True),
              style=dict(flex="2 1 420px", minWidth="0")),
         card("Qubit × day heatmap", "Rows = qubits, columns = days. Horizontal streaks = persistently "
-                                    "bad/good qubits; vertical stripes = chip-wide events. "
+                                    "bad/good qubits; vertical stripes = chip-wide events (strip above: gray = "
+                                    "stale data, amber = chip-wide shift). Gray columns = no data. "
                                     "Click a row to open that qubit.",
              graph("heatmap"), style=dict(flex="3 1 560px", minWidth="0")),
     ]),
@@ -460,14 +477,19 @@ page_backend = page(
 page_qubit = page(
     "qubit", "Qubit",
     [control("Qubit", dcc.Dropdown(QUBITS, DEFAULT_QUBIT, id="qubit", clearable=False), "100px"),
+     control("Resolution", dcc.RadioItems(
+         [{"label": " Each calibration", "value": "calib"}, {"label": " Daily median", "value": "daily"}],
+         "calib", id="resolution", inline=True, inputStyle=dict(marginLeft="8px"),
+         style=dict(fontSize="12px", paddingBottom="8px", whiteSpace="nowrap")), "auto"),
      control("Also show", dcc.Checklist(
          [{"label": f" {METRICS[m]['label']}", "value": m} for m in METRICS],
          DEFAULT_QUBIT_METRICS, id="qubit-metrics", inline=True,
          inputStyle=dict(marginLeft="10px"), style=dict(fontSize="12px", paddingBottom="8px")),
          "auto")],
     html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
-        card("Time series", "Daily median of this qubit vs. the chip median. "
-                            "Triangles = glitch events (sudden jumps detected by summarize_ibm.py).",
+        card("Time series", "This qubit vs. the chip median. Triangles = glitch events (jumps of the "
+                            "qubit relative to its chip, detected by summarize_ibm.py). Shaded = "
+                            "stale data (gray) / chip-wide shift of the selected metric (amber).",
              graph("qubit-fig"), style=dict(flex="3 1 600px", minWidth="0")),
         card("Glitch events", None, html.Div(id="glitch-table"),
              style=dict(flex="1 1 300px", minWidth="0")),
@@ -730,14 +752,14 @@ def qubit_status(backend, q, start, end):
 @app.callback(Output("qubit-fig", "figure"), Output("glitch-table", "children"),
               Input("view", "data"), Input("backend", "value"), Input("qubit", "value"),
               Input("qubit-metrics", "value"), Input("metric", "value"), Input("scale", "value"),
-              Input("dates", "start_date"), Input("dates", "end_date"))
-def update_qubit(view, backend, q, shown, metric, scale, start, end):
+              Input("dates", "start_date"), Input("dates", "end_date"), Input("resolution", "value"))
+def update_qubit(view, backend, q, shown, metric, scale, start, end, resolution):
     if view != "qubit":
         return no_update, no_update
     start, end = start[:10], end[:10]
     # selected metric first, then the rest in the canonical order
     metrics = [metric] + [m for m in METRICS if m in (shown or []) and m != metric]
-    fig = fig_qubit(backend, q, metrics, metric, scale == "log", start, end)
+    fig = fig_qubit(backend, q, metrics, metric, scale == "log", start, end, resolution)
 
     _, g = filt(backend, start, end)
     g = g[g.qubit == q].sort_values("t", ascending=False)
@@ -759,7 +781,7 @@ def update_qubit(view, backend, q, shown, metric, scale, start, end):
             html.P(f"{len(g)} events · newest first", style=SUB),
             html.Div(html.Table([
                 html.Thead(html.Tr([html.Th(h, style=th)
-                                    for h in ("Time", "Metric", "", "Value", "Baseline")])),
+                                    for h in ("Time", "Metric", "", "Value", "Expected")])),
                 html.Tbody(rows)], style=dict(borderCollapse="collapse", fontSize="12px",
                                               width="100%")),
                 style=dict(maxHeight=f"{fig.layout.height - 40}px", overflowY="auto")),
