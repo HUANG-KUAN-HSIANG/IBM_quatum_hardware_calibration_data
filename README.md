@@ -19,12 +19,20 @@ Final project analyzing historical calibration data of three IBM quantum compute
 | `common.py` | Shared by all scripts: colors, metric definitions, the color-range rule, the heavy-hex chip layout, and detection of chip-wide events (stale data, chip-wide shifts). |
 | `coupling_map.csv` | Qubit connections (`backend,q1,q2`) of the three chips. |
 | `ibm_calibration_history.csv` | Raw dataset (about 44 MB), so you can run the analysis without an IBM account. |
-| `figures/` | PNG figures produced by `plot_ibm.py` (chip maps, distributions, heatmaps, correlations). |
+| `figures/` | Screenshots of the dashboard used in this README. The figures made by `plot_ibm.py` are also saved here (not kept in git, see below). |
 | `dashboard.py` | Interactive Plotly Dash dashboard for exploring the data (see [Dashboard](#dashboard)). |
 | `prepare_dashboard_data.py` | Builds the small data files in `dashboard_data/` that the dashboard reads. |
-| `dashboard_data/` | Pre-computed dashboard data (about 6 MB): daily medians and every distinct calibration per qubit, chip medians, glitch events, chip-wide events, chip layout. |
-| `requirements.txt` | Python packages needed. |
-| `.gitignore` | Keeps credentials, caches and generated folders out of the repository. |
+| `requirements.txt` | Python packages needed (used by `run.sh`). |
+| `pyproject.toml`, `uv.lock`, `.python-version` | The same packages for the `uv` tool, with exact versions. |
+| `.gitignore` | Keeps credentials, caches and generated files out of the repository. |
+
+**Generated files (not in git).** `./run.sh` creates these folders from `ibm_calibration_history.csv` every time it runs, so they are not stored in the repository:
+
+| Folder | Made by | Content |
+| :--- | :--- | :--- |
+| `ibm_summary/` | `summarize_ibm.py` | Cleaned data, `summary.txt`, tables for the three research questions, chip-wide events. |
+| `figures/fig*.png` | `plot_ibm.py` | Chip maps, distributions, qubit-by-time heatmaps, correlations. |
+| `dashboard_data/` | `prepare_dashboard_data.py` | Small pre-computed files the dashboard reads (daily medians, every calibration, glitch events, chip layout). |
 
 ## The Dataset
 

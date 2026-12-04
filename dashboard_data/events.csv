@@ -1,9 +1,0 @@
-backend,kind,metric,start,end,days,rel_change,note
-ibm_fez,stale,all,2026-05-08 08:14,2026-05-14 02:32,5.76,,same calibration reported in 23 snapshots
-ibm_fez,shift,readout_error,2026-05-13 00:00,2026-05-17 00:00,4.0,0.499,chip median +50% vs. 61-day baseline
-ibm_fez,shift,T1,2026-05-15 00:00,2026-05-28 00:00,13.0,-0.278,chip median -28% vs. 61-day baseline
-ibm_fez,shift,T2,2026-05-19 00:00,2026-05-24 00:00,5.0,-0.312,chip median -31% vs. 61-day baseline
-ibm_kingston,stale,all,2026-05-07 20:26,2026-05-14 02:34,6.26,,same calibration reported in 25 snapshots
-ibm_kingston,shift,T1,2026-05-15 00:00,2026-06-04 00:00,20.0,-0.316,chip median -32% vs. 61-day baseline
-ibm_kingston,shift,readout_error,2026-05-16 00:00,2026-05-20 00:00,4.0,0.492,chip median +49% vs. 61-day baseline
-ibm_marrakesh,stale,all,2026-05-08 07:36,2026-05-14 02:15,5.78,,same calibration reported in 23 snapshots
