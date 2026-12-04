@@ -14,14 +14,15 @@ Outputs in dashboard_data/
     daily.csv.gz      per (backend, qubit, day) median of each metric  (~84k rows)
     glitches.csv.gz   glitch events, one row per event (repeated snapshots of the
                       same calibration are collapsed into one event)
-    layout.csv        2-D position of every qubit (same kamada-kawai layout as plot_ibm.py)
+    layout.csv        2-D position of every qubit on the heavy-hex lattice (same layout as plot_ibm.py)
     edges.csv         coupling map
 """
 
 from pathlib import Path
 
-import networkx as nx
 import pandas as pd
+
+from plot_ibm import chip_layout
 
 ROOT = Path(__file__).resolve().parent
 CLEAN = ROOT / "ibm_summary" / "ibm_calibration_clean.csv"
@@ -60,13 +61,7 @@ def build_glitches():
 
 def build_layout():
     cm = pd.read_csv(COUPLING)
-    union = nx.Graph()
-    union.add_nodes_from(range(156))
-    union.add_edges_from(map(tuple, cm[["q1", "q2"]].values))
-    try:
-        pos = nx.kamada_kawai_layout(union)
-    except Exception:
-        pos = nx.spring_layout(union, seed=0, iterations=500)
+    pos = chip_layout(cm[["q1", "q2"]].values)     # same heavy-hex layout as fig1
     pd.DataFrame([(q, x, y) for q, (x, y) in pos.items()], columns=["qubit", "x", "y"]) \
       .sort_values("qubit").to_csv(OUT / "layout.csv", index=False, float_format="%.5f")
     cm.to_csv(OUT / "edges.csv", index=False)

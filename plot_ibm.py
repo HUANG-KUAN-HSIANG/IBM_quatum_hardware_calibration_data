@@ -89,17 +89,64 @@ def load(clean_path, coupling_path):
     return df, graphs, backends
 
 
-def shared_layout(graphs):
-    """One layout for all chips so the three panels are directly comparable."""
-    union = nx.Graph()
-    for g in graphs.values():
-        union.add_nodes_from(g.nodes)
-        union.add_edges_from(g.edges)
+def chip_layout(edges):
+    """Positions of the qubits on the physical heavy-hex lattice of the chip.
+
+    `edges`: iterable of (q1, q2). Heron chips are rows of consecutively numbered
+    qubits (q, q+1 coupled) joined by single "bridge" qubits; rows are drawn as
+    horizontal lines (row i at y = -2i) and each bridge sits between the two row
+    qubits it connects. Falls back to a kamada-kawai layout for any other topology.
+    Also used by prepare_dashboard_data.py, so fig1 and the dashboard match.
+    Returns {qubit: (x, y)}.
+    """
+    pairs = {tuple(sorted((int(a), int(b)))) for a, b in edges if a != b}
+    nodes = sorted({q for p in pairs for q in p})
+    nbr = {q: set() for q in nodes}
+    for a, b in pairs:
+        nbr[a].add(b)
+        nbr[b].add(a)
+
+    # rows = maximal runs of consecutive integers that are coupled (q, q+1), length >= 4
+    rows, run = [], [nodes[0]]
+    for q in nodes[1:]:
+        if q == run[-1] + 1 and (run[-1], q) in pairs:
+            run.append(q)
+        else:
+            rows.append(run)
+            run = [q]
+    rows.append(run)
+    rows = [r for r in rows if len(r) >= 4]
+
+    pos = {}
+    for i, r in enumerate(rows):
+        for k, q in enumerate(r):
+            pos[q] = (float(k), -2.0 * i)
+    ok = len(rows) >= 2
+    for q in nodes:
+        if q in pos:
+            continue
+        placed = [pos[n] for n in nbr[q] if n in pos]
+        if len(placed) == 2 and placed[0][0] == placed[1][0] and abs(placed[0][1] - placed[1][1]) == 2:
+            pos[q] = (placed[0][0], (placed[0][1] + placed[1][1]) / 2)
+        else:
+            ok = False
+            break
+    if ok:
+        return pos
+
+    g = nx.Graph(list(pairs))                 # unknown topology: generic graph layout
     try:
-        pos = nx.kamada_kawai_layout(union)
+        return {q: tuple(p) for q, p in nx.kamada_kawai_layout(g).items()}
     except Exception:
-        pos = nx.spring_layout(union, seed=0, iterations=500)
-    return pos
+        return {q: tuple(p) for q, p in nx.spring_layout(g, seed=0, iterations=500).items()}
+
+
+def shared_layout(graphs):
+    """One layout for all chips (the physical heavy-hex lattice) so the panels are comparable."""
+    edges = set()
+    for g in graphs.values():
+        edges |= set(g.edges)
+    return chip_layout(edges)
 
 
 # ----------------------------- fig 1: chip maps -----------------------------
@@ -112,15 +159,15 @@ def fig_chip_maps(df, graphs, backends, pos, outdir):
         vmin, vmax = vals.quantile(0.01), vals.quantile(0.99)
         norm = LogNorm(vmin=max(vmin, 1e-4), vmax=vmax) if meta["log"] else Normalize(vmin, vmax)
 
-        fig, axes = plt.subplots(1, len(backends), figsize=(5.4 * len(backends), 6), squeeze=False)
+        fig, axes = plt.subplots(1, len(backends), figsize=(5.6 * len(backends), 4.4), squeeze=False)
         for ax, b in zip(axes[0], backends):
             g = graphs[b]
             nodes = list(g.nodes)
             v = med[b].reindex(nodes).values
             nx.draw_networkx_edges(g, pos, ax=ax, edge_color="#b9b8b2", width=1.0)
-            nx.draw_networkx_nodes(g, pos, nodelist=nodes, ax=ax, node_size=170,
+            nx.draw_networkx_nodes(g, pos, nodelist=nodes, ax=ax, node_size=95,
                                    node_color=v, cmap=meta["cmap"], vmin=norm.vmin, vmax=norm.vmax,
-                                   edgecolors="white", linewidths=1.5)
+                                   edgecolors="white", linewidths=1.0)
             if meta["log"]:                           # LogNorm for color: re-draw with norm
                 ax.collections[-1].set_norm(norm)
             # label the 5 worst qubits (lowest coherence / highest error)
@@ -128,6 +175,7 @@ def fig_chip_maps(df, graphs, backends, pos, outdir):
             nx.draw_networkx_labels(g, pos, labels={q: str(q) for q in worst}, ax=ax,
                                     font_size=7, font_color=INK, font_weight="bold")
             ax.set_title(f"{b}  ({g.number_of_edges()} couplers)")
+            ax.set_aspect("equal")                    # keep the lattice square
             ax.set_axis_off()
         sm = plt.cm.ScalarMappable(norm=norm, cmap=meta["cmap"])
         cb = fig.colorbar(sm, ax=axes.ravel().tolist(), shrink=0.6, pad=0.02, aspect=30)
