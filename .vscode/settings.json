@@ -1,0 +1,8 @@
+{
+    // Open localhost links (e.g. the dashboard URL printed by ./run.sh dashboard)
+    // inside VS Code's built-in Simple Browser instead of an external browser.
+    "workbench.externalUriOpeners": {
+        "localhost:*": "simpleBrowser.open",
+        "127.0.0.1:*": "simpleBrowser.open"
+    }
+}

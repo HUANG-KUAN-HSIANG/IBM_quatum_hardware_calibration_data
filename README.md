@@ -136,6 +136,7 @@ An interactive dashboard to explore the calibration data of the three chips. It 
 This command automatically sets up the virtual environment, processes the data, generates figures, prepares dashboard assets, starts the server and **opens the dashboard in your default browser automatically**. If no browser opens (for example on a remote machine), open the URL it prints (normally `http://127.0.0.1:8050`). Stop it with `Ctrl+C`.
 
 - To start the server without opening a browser: `NO_BROWSER=1 ./run.sh dashboard`.
+- **In the VS Code terminal** no external browser is opened. Cmd+click (Mac) / Ctrl+click (Windows, Linux) the printed URL and the dashboard opens in a tab inside VS Code (Simple Browser, set up in `.vscode/settings.json`). You can also open it from the Command Palette: *Simple Browser: Show* and paste the URL.
 
 - If port 8050 is already taken (for example by an older dashboard still running in the background, which would show you the old version), the dashboard warns you and moves to the next free port. Use `PORT=8060 ./run.sh dashboard` to choose a port.
 
