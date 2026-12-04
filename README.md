@@ -132,7 +132,7 @@ An interactive dashboard to explore the calibration data of the three chips. It 
 
 - The Qubit view can also show **every calibration** (each distinct value, as a step line, from `calib.csv.gz`) instead of the daily median, so short jumps and glitch markers line up with the curve.
 
-- Glitch events come from `summarize_ibm.py`; when the same calibration value is repeated over several snapshots, it is counted as one event.
+- Glitch events come from `summarize_ibm.py` (one row per event; a level shift is counted once, its return to normal is not a second event). The dashed *expected* line is the glitch baseline, from `ibm_summary/glitch_expected.csv.gz`.
 
 - Chip-wide events come from `summarize_ibm.py` (`chip_events.csv`) and are drawn in every view: **stale data** (gray) and **chip-wide shifts** of the selected metric (amber).
 
@@ -158,7 +158,7 @@ The dashboard has three views, each about one screen high: **Overview → Backen
 | ---- | ---------------- | ------------- |
 | **Overview** | Start page, or the *Overview* crumb | One card per backend (median, 10th–90th percentile and glitch count of the selected metric). The **backend comparison** chart shows the daily median per backend, with the 10th–90th percentile across qubits as a band. A **worst qubits across the fleet** list ranks the ten worst qubits of all three backends together. |
 | **Backend** | Click a backend card, or change *Backend* in this view | Tiles for the selected metric on that backend: median, spread, worst qubit and glitch events. The **chip map** shows the 156 qubits placed by their physical connections (same layout as `fig1`), either as the median over the date range or for a **single day**. Drag the slider to pick a day, **Play** steps through the days, and **Range median** goes back. The **qubit × day heatmap** sits next to it: horizontal streaks are qubits that stay bad or good, and vertical stripes are events that hit the whole chip at once. |
-| **Qubit** | Click a qubit on the chip map, a row of the heatmap, the *worst qubit* tile, or a row of the fleet list | The selected metric (always first) and any other ticked metrics for one qubit over time against the chip median, with glitch events marked as triangles, plus a table of that qubit's glitch events. |
+| **Qubit** | Click a qubit on the chip map, a row of the heatmap, the *worst qubit* tile, or a row of the fleet list | The selected metric (always first) and any other ticked metrics for one qubit over time against the chip median, with the **expected value** as a dashed line and glitch events marked: ▲▼ triangles = spike, arrow with a bar = level shift (the bar shows how long it lasted); red = worse, green = better. Next to it is a table of that qubit's glitch events (type, duration, value, expected). |
 
 - Glitch detection covers T1, T2 and readout error only. For the other metrics the glitch tiles say so instead of showing 0.
 
@@ -172,7 +172,9 @@ The dashboard has three views, each about one screen high: **Overview → Backen
 - **Q1 (stability):** Per backend and per window (30/60/90/180 days back from the last snapshot), the per-qubit coefficient of variation of T1 and T2 and the trend of the backend median.
 - **Q2 (spatial clustering):** A qubit is "high-error" if its mean readout error is above median + 3 x MAD within its backend. A permutation test (10,000 shuffles) compares the number of adjacent high-error pairs on the coupling map with chance.
 - **Chip-wide events:** *Stale data* = the chip reports exactly the same calibration (≥ 95% of qubits unchanged) for ≥ 3 days over ≥ 8 snapshots (found 6–13 May 2026 on all three chips). *Chip-wide shift* = the chip's daily median differs from its centered 61-day rolling median by more than 20% (T1, T2) or 40% (readout error) for ≥ 3 days (e.g. T1 −28% on ibm_fez and −32% on ibm_kingston from 15 May).
-- **Q3 (glitches):** Each value is first divided by the chip median of the same snapshot, so chip-wide changes cancel out. A ratio that differs from its rolling median over the previous 14 snapshots by a robust z-score above 5 and by more than 30% is counted as a glitch.
+- **Q3 (glitches):** Each value is first divided by the chip median of the same snapshot, so chip-wide changes cancel out. Only distinct calibrations are used (IBM repeats the same calibration in about 4 snapshots; the copies are counted once). The *expected value* is the median of the previous 14 normal calibrations. An event starts when the value moves away from it by more than 30% (T1, T2) or by more than a factor 2 (readout error: ×2 or ÷2, since error rates vary on a log scale), **and** either the robust z-score is above 3.5 or the value stays away for 3 calibrations in a row (so a noisy qubit's lasting move still counts).
+  - **Spike:** back to the expected value within 2 days.
+  - **Level shift:** stays away longer. It is counted once; the return to normal is not a second event. If it has not come back after 14 days, the new level becomes the new expected value.
 
 ## Known Limitations
 

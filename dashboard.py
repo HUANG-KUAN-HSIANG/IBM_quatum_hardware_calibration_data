@@ -35,6 +35,11 @@ from common import (BACKEND_COLORS, BACKENDS, FONT, GRID, INK, INK_2, LOG_FLOOR,
 
 DATA = Path(__file__).resolve().parent / "dashboard_data"
 ACCENT = "#2a78d6"
+WORSE = "#c8372d"        # glitch made the qubit worse (lower T1/T2, higher error)
+BETTER = "#2e8540"       # glitch made it better
+GLITCH_SYM = {("spike", "up"): "triangle-up", ("spike", "down"): "triangle-down",
+              ("shift", "up"): "arrow-bar-up", ("shift", "down"): "arrow-bar-down"}
+KIND_NAME = {"spike": "Spike", "shift": "Level shift"}
 
 
 def fmt(metric, v):
@@ -58,6 +63,7 @@ EVENTS = pd.read_csv(DATA / "events.csv") if (DATA / "events.csv").exists() else
     columns=["backend", "kind", "metric", "start", "end", "days", "rel_change", "note"])
 GLITCH = pd.read_csv(DATA / "glitches.csv.gz")
 GLITCH["t"] = pd.to_datetime(GLITCH["snapshot_time"])
+GLITCH["t_end"] = pd.to_datetime(GLITCH["end_time"])
 LAYOUT = pd.read_csv(DATA / "layout.csv").set_index("qubit")
 EDGES = pd.read_csv(DATA / "edges.csv")
 
@@ -356,24 +362,46 @@ def fig_qubit(backend, qubit, metrics, focus, log, start, end, resolution):
                                  line=dict(color=col, width=2.0 if m == focus else 1.4, shape=shape),
                                  legendgroup="q", showlegend=first,
                                  hovertemplate=f"qubit {qubit}: %{{y:.4g}}<extra></extra>"), row=i, col=1)
-        for direction, sym in (("up", "triangle-up"), ("down", "triangle-down")):
-            gg = g[(g.metric == m) & (g.direction == direction)]
-            fig.add_trace(go.Scatter(
-                x=gg.t, y=gg.value, mode="markers", name=f"Glitch ({direction})",
-                legendgroup=f"g{direction}", showlegend=False,
-                marker=dict(symbol=sym, size=9, color=INK, line=dict(color="white", width=1)),
-                customdata=gg.baseline,
-                hovertemplate="glitch %{x|%Y-%m-%d %H:%M}<br>value: %{y:.4g}"
-                              "<br>expected (vs. chip): %{customdata:.4g}<extra></extra>"), row=i, col=1)
+        ecol = f"expected_{m}"
+        if ecol in one.columns:
+            se = one[["t", ecol]].dropna()
+            fig.add_trace(go.Scatter(x=se.t, y=se[ecol], mode="lines", name="Expected (no glitch)",
+                                     line=dict(color=INK_2, width=1.2, dash="dash", shape=shape),
+                                     legendgroup="exp", showlegend=False,
+                                     hovertemplate="expected: %{y:.4g}<extra></extra>"), row=i, col=1)
+        gm = g[g.metric == m]
+        # how long each level shift lasted: a bar at its first value, from start to end
+        sh = gm[gm.kind == "shift"]
+        for worse, c in ((True, WORSE), (False, BETTER)):
+            ss = sh[sh.worse == worse]
+            if len(ss):
+                xs = [v for r in ss.itertuples() for v in (r.t, r.t_end, None)]
+                ys = [v for r in ss.itertuples() for v in (r.value, r.value, None)]
+                fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=c, width=3),
+                                         opacity=0.45, showlegend=False, hoverinfo="skip"),
+                              row=i, col=1)
+        for (kind, direction), sym in GLITCH_SYM.items():
+            for worse, c in ((True, WORSE), (False, BETTER)):
+                gg = gm[(gm.kind == kind) & (gm.direction == direction) & (gm.worse == worse)]
+                name = f"{KIND_NAME[kind]} – {'worse' if worse else 'better'}"
+                fig.add_trace(go.Scatter(
+                    x=gg.t, y=gg.value, mode="markers", name=name, legendgroup=name, showlegend=False,
+                    marker=dict(symbol=sym, size=12 if kind == "spike" else 13, color=c,
+                                line=dict(color=c if kind == "shift" else "white", width=1 if kind == "spike" else 1.5)),
+                    customdata=np.c_[gg.baseline, gg.duration_days],
+                    hovertemplate=f"<b>{KIND_NAME[kind].lower()} {'▲' if direction == 'up' else '▼'}"
+                                  f" ({'worse' if worse else 'better'})</b> %{{x|%Y-%m-%d %H:%M}}"
+                                  "<br>value: %{y:.4g} · expected: %{customdata[0]:.4g}"
+                                  "<br>lasted %{customdata[1]:.1f} days<extra></extra>"),
+                    row=i, col=1)
         use_log = log if m == focus else METRICS[m]["log"]
         if use_log:
-            gm = g[g.metric == m]
             fig.update_yaxes(type="log", **log_ticks(s1[m], chip[m], gm.value), row=i, col=1)
     add_event_bands(fig, backend, focus, start, end, label=False, row="all", col=1)
-    # make sure both glitch legend entries appear once if any glitch exists
+    # one legend entry per glitch type / expected line, if it appears at all
     seen = set()
     for tr in fig.data:
-        if tr.name and tr.name.startswith("Glitch") and len(tr.x):
+        if tr.legendgroup and tr.legendgroup not in ("chip", "q") and tr.x is not None and len(tr.x):
             tr.showlegend = tr.name not in seen
             seen.add(tr.name)
     base_layout(fig, height=height, margin=dict(l=55, r=15, t=30, b=60), hovermode="x unified",
@@ -532,9 +560,11 @@ page_qubit = page(
          inputStyle=dict(marginLeft="10px"), style=dict(fontSize="12px", paddingBottom="8px")),
          "auto")],
     html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
-        card("Time series", "This qubit vs. the chip median. Triangles = glitch events (jumps of the "
-                            "qubit relative to its chip, detected by summarize_ibm.py). Shaded = "
-                            "stale data (gray) / chip-wide shift of the selected metric (amber).",
+        card("Time series", "This qubit vs. the chip median. Dashed = expected value (what the qubit "
+                            "would be without a glitch). ▲▼ = spike (back to normal within 2 days), "
+                            "arrow with bar = level shift (stays away longer; the bar shows how "
+                            "long). Red = worse, green = better. Shaded = stale data (gray) / "
+                            "chip-wide shift of the selected metric (amber).",
              graph("qubit-fig"), style=dict(flex="3 1 600px", minWidth="0")),
         card("Glitch events", None, html.Div(id="glitch-table"),
              style=dict(flex="1 1 300px", minWidth="0")),
@@ -680,7 +710,8 @@ def fleet_tiles(metric, sel, rng):
     bodies, styles = [], []
     for b in BACKENDS:
         median, spread, gm = stats(metric, *filt(b, start, end))
-        glitch = (f"{len(gm):,} {METRICS[metric]['label']} glitch events" if gm is not None
+        glitch = (f"{len(gm):,} {METRICS[metric]['label']} glitch events "
+                  f"({(gm.kind == 'shift').sum():,} level shifts)" if gm is not None
                   else "glitch detection: T1 / T2 / readout error only")
         name = html.Span([html.Span("● ", style=dict(color=BACKEND_COLORS[b])), b])
         bodies.append(tile_body(name, median, f"P10–P90: {spread}", f"{glitch} · open →"))
@@ -756,7 +787,8 @@ def backend_tiles(backend, metric, rng):
                           "click to open")
     if gm is not None:
         glitch = tile_body(f"{METRICS[metric]['label']} glitch events", f"{len(gm):,}",
-                           f"on {gm.qubit.nunique()} qubits · {len(g):,} across all metrics")
+                           f"{(gm.kind == 'spike').sum():,} spikes · {(gm.kind == 'shift').sum():,} "
+                           f"level shifts · on {gm.qubit.nunique()} qubits")
     else:
         glitch = tile_body("Glitch events", "n/a",
                            "glitch detection covers T1 / T2 / readout error only",
@@ -817,15 +849,20 @@ def update_qubit(view, backend, q, shown, metric, scale, rng, resolution):
             html.Td(r.t.strftime("%Y-%m-%d %H:%M"), style=td),
             html.Td(METRICS[r.metric]["label"],
                     style={**td, "fontWeight": 600 if r.metric == metric else 400}),
-            html.Td("▲" if r.direction == "up" else "▼", style=td),
+            html.Td("▲" if r.direction == "up" else "▼",
+                    style={**td, "color": WORSE if r.worse else BETTER},
+                    title="worse" if r.worse else "better"),
+            html.Td(f"{KIND_NAME[r.kind]} · {r.duration_days:.1f} d", style=td),
             html.Td(fmt(r.metric, r.value), style=td),
             html.Td(fmt(r.metric, r.baseline), style={**td, "color": MUTED}),
         ]) for r in g.itertuples()]
         table = html.Div([
-            html.P(f"{len(g)} events · newest first", style=SUB),
+            html.P(f"{len(g)} events ({(g.kind == 'spike').sum()} spikes, "
+                   f"{(g.kind == 'shift').sum()} level shifts) · newest first · "
+                   "red = worse, green = better", style=SUB),
             html.Div(html.Table([
                 html.Thead(html.Tr([html.Th(h, style=th)
-                                    for h in ("Time", "Metric", "", "Value", "Expected")])),
+                                    for h in ("Time", "Metric", "", "Type · lasted", "Value", "Expected")])),
                 html.Tbody(rows)], style=dict(borderCollapse="collapse", fontSize="12px",
                                               width="100%")),
                 style=dict(maxHeight=f"{fig.layout.height - 40}px", overflowY="auto")),

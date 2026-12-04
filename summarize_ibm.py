@@ -14,7 +14,8 @@ Outputs (in --outdir, default ./ibm_summary)
     t1t2_windows.csv             Q1: T1/T2 stability per backend x window
     high_error_qubits.csv        Q2: per-qubit mean error + high-error flag
     chip_events.csv              chip-wide events: stale data periods + chip-wide shifts
-    glitches.csv                 Q3: every detected glitch event (relative to the chip median)
+    glitches.csv                 Q3: every glitch event: spike or level shift (relative to the chip median)
+    glitch_expected.csv.gz       Q3: expected value of every qubit at every snapshot (dashboard line)
     glitch_rates.csv             Q3: glitch counts per backend x metric
 
 Only needs pandas + numpy (qiskit_ibm_runtime only for --fetch-coupling).
@@ -36,10 +37,14 @@ QUESTION_METRICS = ["T1", "T2", "readout_error"]   # variables used for the 3 re
                                                   # (common.METRICS lists all six)
 HIGH_ERR_METRIC = "readout_error"
 HIGH_ERR_MAD_K = 3.0                          # high error = median + K * MAD (across qubits)
-GLITCH_WINDOW = 14                            # snapshots in the rolling baseline
+GLITCH_WINDOW = 14                            # distinct calibrations in the rolling baseline
 GLITCH_MIN_PERIODS = 7
-GLITCH_Z = 5.0                                # robust z-score threshold
-GLITCH_MIN_REL_CHANGE = 0.30                  # and at least 30% away from baseline
+GLITCH_Z = 3.5                                # robust z-score threshold (one calibration)
+GLITCH_CONFIRM = 3                            # ... or this many calibrations in a row away
+GLITCH_MIN_REL_CHANGE = 0.30                  # T1, T2: and at least 30% away from baseline
+GLITCH_LOG_METRICS = {"readout_error": 2.0}   # these use a factor instead: x2 or /2 of baseline
+GLITCH_SPIKE_MAX_DAYS = 2.0                   # back to baseline within 2 days -> spike
+GLITCH_TRACK_DAYS = 14.0                      # still away after 14 days -> new level (persistent)
 GAP_DAYS = 1.5                                # flag gaps between snapshots longer than this
 N_PERM = 10000
 # ----------------------------------------------------------------------------
@@ -362,39 +367,130 @@ def chip_events(df, outdir):
 
 
 # ----------------------------- 5. Q3: glitches ------------------------------
+def _detect_series(t, x, log, factor):
+    """Glitch events in one qubit's series (x = qubit / chip-median ratio, in time order).
+
+    Walks forward through the calibrations. The baseline is the median of the previous
+    GLITCH_WINDOW *normal* values (values inside an event are left out, so the baseline
+    does not follow a dip and the return to normal is not flagged as a second glitch).
+    A value starts an event if it is > the minimum change away from the baseline AND either
+    > GLITCH_Z robust z-scores away or still away for GLITCH_CONFIRM calibrations in a row. The baseline is then frozen and the event lasts until the
+    series comes back within the minimum change:
+      - back within GLITCH_SPIKE_MAX_DAYS          -> 'spike'
+      - back later, within GLITCH_TRACK_DAYS       -> 'shift' (returned)
+      - not back within GLITCH_TRACK_DAYS / at end -> 'shift' (persistent; the new level
+                                                      becomes the baseline)
+    Returns (events, expected) - expected = baseline ratio at every snapshot (NaN before
+    enough history), drawn as the "expected" line in the dashboard.
+    """
+    y = np.log10(x) if log else x
+    n = len(y)
+    expected = np.full(n, np.nan)
+    hist, events = [], []          # hist: normal values only -> baseline level
+
+    def away(v, base, sign):
+        d = (v - base) if log else (v - base) / abs(base)
+        thr = np.log10(factor) if log else GLITCH_MIN_REL_CHANGE
+        return sign * d > thr
+
+    i = 0
+    while i < n:
+        h = np.asarray(hist[-GLITCH_WINDOW:])
+        if len(h) < GLITCH_MIN_PERIODS:
+            hist.append(y[i])
+            i += 1
+            continue
+        base = np.median(h)
+        # noise scale (MAD) from ALL recent values, events included: leaving the jumps out
+        # would make a noisy qubit look calm and flag its normal ups and downs
+        w = y[max(0, i - GLITCH_WINDOW):i]
+        floor = np.log10(1.02) if log else 0.02 * abs(base)     # noise floor: 2% of baseline
+        scale = max(1.4826 * np.median(np.abs(w - np.median(w))), floor)
+        z = (y[i] - base) / scale
+        sign = 1 if z > 0 else -1
+        expected[i] = base
+        big = abs(z) > GLITCH_Z and away(y[i], base, sign)
+        # a noisy qubit can move a lot without a big z-score: a move that lasts
+        # GLITCH_CONFIRM calibrations in a row is real anyway
+        lasts = (i + GLITCH_CONFIRM <= n
+                 and all(away(v, base, sign) for v in y[i:i + GLITCH_CONFIRM]))
+        if not (big or lasts):
+            hist.append(y[i])
+            i += 1
+            continue
+        # event starts at i: follow it with the baseline frozen
+        j = i + 1
+        while j < n and away(y[j], base, sign) and (t[j] - t[i]).total_seconds() / 86400 <= GLITCH_TRACK_DAYS:
+            j += 1
+        returned = j < n and not away(y[j], base, sign)
+        end = t[j] if j < n else t[n - 1]
+        days = (end - t[i]).total_seconds() / 86400
+        expected[i:j] = base
+        events.append(dict(i=i, base=base, z=z, sign=sign, end=end, days=days, returned=returned,
+                           kind="spike" if returned and days <= GLITCH_SPIKE_MAX_DAYS else "shift"))
+        if not returned:                       # persistent new level: let the baseline follow it
+            hist.extend(y[i:j])
+        i = j
+    if log:
+        expected = 10 ** expected
+    return events, expected
+
+
 def glitches(df, outdir):
-    section("5. Q3  GLITCHES (sudden spikes of one qubit relative to the rest of its chip)")
+    section("5. Q3  GLITCHES (sudden changes of one qubit relative to the rest of its chip)")
     out("Each value is first divided by the chip median of the same snapshot, so changes that hit "
-        "the whole chip at once (see section 4b) cancel out and only qubit-level jumps remain.")
-    out(f"Glitch = this ratio differs from its rolling median over the previous {GLITCH_WINDOW} snapshots "
-        f"by robust z > {GLITCH_Z} AND > {GLITCH_MIN_REL_CHANGE:.0%} relative change.")
+        "the whole chip at once (see section 4b) cancel out and only qubit-level changes remain.")
+    out(f"Only distinct calibrations are used (a calibration repeated in several snapshots counts once). "
+        f"An event starts when this ratio changed by > {GLITCH_MIN_REL_CHANGE:.0%} (T1, T2) or by a factor > "
+        + ", ".join(f"{f:g} for {m}" for m, f in GLITCH_LOG_METRICS.items())
+        + f" from the median of the previous {GLITCH_WINDOW} normal calibrations, AND it is either "
+        f"> {GLITCH_Z} robust z-scores away or stays away for {GLITCH_CONFIRM} calibrations in a row.")
+    out(f"Spike = back to the baseline within {GLITCH_SPIKE_MAX_DAYS:g} days. Level shift = stays away "
+        f"longer; counted once (the return to normal is not a second event).")
     out("CAUTION: IBM publishes about one calibration per day, so this finds jumps between "
         "consecutive calibrations, not spikes inside a day.\n")
 
-    events = []
+    events, expected = [], []
     for m in [c for c in QUESTION_METRICS if c in df.columns]:
+        log = m in GLITCH_LOG_METRICS
+        factor = GLITCH_LOG_METRICS.get(m, 1 + GLITCH_MIN_REL_CHANGE)
         chip = df.groupby(["backend", "snapshot_time"])[m].transform("median")
         ratio_all = df[m] / chip.where(chip > 0)
+        if log:
+            ratio_all = ratio_all.where(ratio_all > 0)
         for (b, q), g in df.assign(_ratio=ratio_all, _chip=chip).groupby(["backend", "qubit"]):
-            g = g.set_index("snapshot_time").dropna(subset=[m, "_ratio"])
-            s, chip_q = g["_ratio"], g["_chip"]
-            if len(s) < GLITCH_MIN_PERIODS + 1:
+            g_all = g.sort_values("snapshot_time").dropna(subset=[m, "_ratio"])
+            # one value per calibration: IBM repeats the same calibration in ~4 snapshots, and
+            # counting the copies as separate measurements would make the noise look too small
+            g = g_all[g_all[m].diff().ne(0)]
+            if len(g) < GLITCH_MIN_PERIODS + 1:
                 continue
-            prev = s.shift(1)
-            base = prev.rolling(GLITCH_WINDOW, min_periods=GLITCH_MIN_PERIODS).median()
-            dev = (prev - base).abs()
-            scale = 1.4826 * dev.rolling(GLITCH_WINDOW, min_periods=GLITCH_MIN_PERIODS).median()
-            scale = scale.clip(lower=0.02 * base.abs()).replace(0, np.nan)   # floor: 2% of baseline
-            z = (s - base) / scale
-            rel = (s - base) / base.abs()
-            hit = (z.abs() > GLITCH_Z) & (rel.abs() > GLITCH_MIN_REL_CHANGE)
-            for t in s.index[hit.fillna(False)]:
-                events.append({"backend": b, "qubit": q, "metric": m, "snapshot_time": t,
-                               "value": g.at[t, m], "baseline": base[t] * chip_q[t],
-                               "chip_median": chip_q[t], "rel_change": rel[t],
-                               "robust_z": z[t], "direction": "up" if rel[t] > 0 else "down"})
+            t = list(g["snapshot_time"])
+            ev_q, exp_q = _detect_series(t, g["_ratio"].to_numpy(float), log, factor)
+            chip_q = g["_chip"].to_numpy(float)
+            # expected ratio carried forward to the repeated snapshots, times their chip median
+            exp_ratio = pd.Series(exp_q, index=g.index).reindex(g_all.index).ffill()
+            expected.append(pd.DataFrame({"backend": b, "qubit": q, "snapshot_time": g_all["snapshot_time"],
+                                          "metric": m, "expected": exp_ratio * g_all["_chip"]}))
+            for e in ev_q:
+                i = e["i"]
+                base_ratio = 10 ** e["base"] if log else e["base"]
+                ratio = g["_ratio"].iat[i]
+                up = e["sign"] > 0
+                events.append({"backend": b, "qubit": q, "metric": m, "snapshot_time": t[i],
+                               "end_time": e["end"], "duration_days": round(e["days"], 2),
+                               "kind": e["kind"], "returned": e["returned"],
+                               "value": g[m].iat[i], "baseline": base_ratio * chip_q[i],
+                               "chip_median": chip_q[i], "rel_change": ratio / base_ratio - 1,
+                               "robust_z": e["z"], "direction": "up" if up else "down",
+                               # worse = lower coherence time or higher error
+                               "worse": (not up) if m in ("T1", "T2") else up})
     ev = pd.DataFrame(events)
     ev.to_csv(outdir / "glitches.csv", index=False)
+    # expected value of every qubit at every snapshot (for the dashboard), wide: one column per metric
+    exp = (pd.concat(expected).pivot_table(index=["backend", "qubit", "snapshot_time"], columns="metric",
+                                          values="expected").add_prefix("expected_").reset_index())
+    exp.to_csv(outdir / "glitch_expected.csv.gz", index=False, float_format="%.6g")
     if ev.empty:
         out("No glitches detected with these thresholds.")
         return
@@ -402,20 +498,24 @@ def glitches(df, outdir):
     obs = (df.melt(id_vars=["backend", "qubit", "snapshot_time"],
                    value_vars=[c for c in QUESTION_METRICS if c in df.columns], var_name="metric")
              .dropna(subset=["value"]).groupby(["backend", "metric"]).size().rename("n_obs"))
-    rate = (ev.groupby(["backend", "metric", "direction"]).size().unstack(fill_value=0)
+    rate = (ev.assign(col=ev["kind"] + "_" + ev["direction"])
+              .groupby(["backend", "metric", "col"]).size().unstack(fill_value=0)
               .assign(total=lambda d: d.sum(axis=1)).join(obs))
-    rate["glitches_per_1000_obs"] = 1000 * rate["total"] / rate["n_obs"]
+    rate["events_per_1000_obs"] = 1000 * rate["total"] / rate["n_obs"]
     rate = rate.reset_index()
     rate.to_csv(outdir / "glitch_rates.csv", index=False)
     out(df_str(rate, index=False))
 
-    out("\nQubits with the most glitches (top 10 per backend, all metrics):")
-    top = ev.groupby(["backend", "qubit"]).size().rename("n_glitches").reset_index()
+    out("\nMedian duration (days) by kind:")
+    out(df_str(ev.groupby(["metric", "kind"])["duration_days"].median().unstack()))
+
+    out("\nQubits with the most events (top 10 per backend, all metrics):")
+    top = ev.groupby(["backend", "qubit"]).size().rename("n_events").reset_index()
     for b, g in top.groupby("backend"):
-        out(f"  {b}: {g.sort_values('n_glitches', ascending=False).head(10)[['qubit', 'n_glitches']].values.tolist()}")
+        out(f"  {b}: {g.sort_values('n_events', ascending=False).head(10)[['qubit', 'n_events']].values.tolist()}")
 
     share = ev.groupby(["backend", "qubit"]).ngroups
-    out(f"\nQubit-backend pairs with >= 1 glitch: {share}")
+    out(f"\nQubit-backend pairs with >= 1 event: {share}")
     out("Largest 5 events:")
     out(df_str(ev.reindex(ev.rel_change.abs().sort_values(ascending=False).index).head(5), index=False))
 
