@@ -1,13 +1,8 @@
 """
-Quick sanity check that all installed packages work.
-Run with: python3 test_packages.py
-"""
-
-"""
 Pull historical calibration data from IBM Quantum backends.
 
 Config:
-  BACKENDS         - list of backend names to query
+  BACKENDS         - backends to query (from common.py, shared with the other scripts)
   DAYS_BACK        - how many days of history to pull
   INTERVAL_HOURS   - sampling interval within the window
 
@@ -20,15 +15,16 @@ so the final CSV has one row per (unique snapshot × qubit).
 Output:
   ibm_calibration_history.csv    - long-format tidy dataframe
 
-Run with: python3 pull_ibm_history.py
+Run with: python3 get_ibm.py
 """
 
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 from qiskit_ibm_runtime import QiskitRuntimeService
 
+from common import BACKENDS
+
 # --- Config -----------------------------------------------------------------
-BACKENDS = ["ibm_fez", "ibm_marrakesh", "ibm_kingston"]
 DAYS_BACK = 180
 INTERVAL_HOURS = 6
 OUTPUT_CSV = "ibm_calibration_history.csv"

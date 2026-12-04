@@ -57,6 +57,18 @@ def mlabel(m):
     return f"{METRICS[m]['label']} ({u})" if u else METRICS[m]["label"]
 
 
+# Word for the "worst" end of each metric, matching worst_qubits() below.
+WORST_WORD = {"high": "lowest", "low": "highest", None: "longest"}
+
+
+def worst_qubits(values, metric, n=1):
+    """The n worst entries of `values` (a Series indexed by qubit, or by (backend, qubit)):
+    lowest if higher is better (T1, T2), highest if lower is better (errors); for
+    metrics without a better direction (readout length) the longest."""
+    v = values.dropna()
+    return v.nsmallest(n) if METRICS[metric]["better"] == "high" else v.nlargest(n)
+
+
 def mpl_cmap(metric):
     """Matplotlib version of the metric's colorscale (NaN drawn in NODATA gray)."""
     from matplotlib.colors import LinearSegmentedColormap
@@ -95,6 +107,16 @@ def daily_medians(df, metrics):
 def all_days(first, last):
     """Every calendar day between two dates (ISO strings) - days without data included."""
     return list(pd.date_range(first[:10], last[:10], freq="D").strftime("%Y-%m-%d"))
+
+
+# ----------------------------- coupling map ----------------------------------
+def undirected_edges(cm):
+    """coupling_map.csv lists every coupler twice (q1->q2 and q2->q1); keep each once,
+    as (backend, q1, q2) with q1 < q2, sorted."""
+    q1 = cm[["q1", "q2"]].min(axis=1)
+    q2 = cm[["q1", "q2"]].max(axis=1)
+    return (pd.DataFrame({"backend": cm["backend"], "q1": q1, "q2": q2})
+              .drop_duplicates().sort_values(["backend", "q1", "q2"]).reset_index(drop=True))
 
 
 # ----------------------------- chip layout -----------------------------------

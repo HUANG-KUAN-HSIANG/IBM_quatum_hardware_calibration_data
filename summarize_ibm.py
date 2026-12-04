@@ -27,11 +27,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from common import SHIFT_THRESHOLD, SHIFT_WINDOW_DAYS, STALE_MIN_DAYS, detect_chip_events
+from common import (BACKENDS, SHIFT_THRESHOLD, SHIFT_WINDOW_DAYS, STALE_MIN_DAYS, detect_chip_events,
+                    undirected_edges)
 
 # ----------------------------- config ---------------------------------------
 WINDOWS_DAYS = [30, 60, 90, 180]
-METRICS = ["T1", "T2", "readout_error"]       # variables used for the 3 questions
+QUESTION_METRICS = ["T1", "T2", "readout_error"]   # variables used for the 3 research questions
+                                                  # (common.METRICS lists all six)
 HIGH_ERR_METRIC = "readout_error"
 HIGH_ERR_MAD_K = 3.0                          # high error = median + K * MAD (across qubits)
 GLITCH_WINDOW = 14                            # snapshots in the rolling baseline
@@ -79,7 +81,7 @@ def mad(x):
 
 
 # ----------------------------- fetch coupling map ----------------------------
-def fetch_coupling(path="coupling_map.csv", backends=("ibm_fez", "ibm_marrakesh", "ibm_kingston")):
+def fetch_coupling(path="coupling_map.csv", backends=BACKENDS):
     from qiskit_ibm_runtime import QiskitRuntimeService
     service = QiskitRuntimeService()
     rows = []
@@ -110,7 +112,7 @@ def load_and_check(path):
     value_cols = [c for c in df.columns if c not in required + unit_cols]
     out(f"Value columns ({len(value_cols)}): {value_cols}")
     out(f"Unit columns  ({len(unit_cols)}): {unit_cols}")
-    missing_metrics = [m for m in METRICS if m not in df.columns]
+    missing_metrics = [m for m in QUESTION_METRICS if m not in df.columns]
     if missing_metrics:
         out(f"!! Expected metric columns not found: {missing_metrics} (they will be skipped)")
 
@@ -224,7 +226,7 @@ def clean(df, unit_cols):
         log.append(f"flag: {k}: {v}")
 
     # drop rows with no T1 and no T2 and no readout_error (dead qubits / empty rows)
-    present = [m for m in METRICS if m in df.columns]
+    present = [m for m in QUESTION_METRICS if m in df.columns]
     n2 = len(df)
     df = df.dropna(subset=present, how="all")
     log.append(f"dropped rows where all of {present} are missing: {n2 - len(df)}")
@@ -296,7 +298,7 @@ def high_error(df, outdir, coupling_path):
     out(f"High-error rule: per-qubit mean {m} over all snapshots > median + {HIGH_ERR_MAD_K} x MAD "
         "(computed across the qubits of one backend).\n")
 
-    per_q = df.groupby(["backend", "qubit"])[[c for c in METRICS if c in df.columns]].mean().reset_index()
+    per_q = df.groupby(["backend", "qubit"])[[c for c in QUESTION_METRICS if c in df.columns]].mean().reset_index()
     flags = []
     for b, g in per_q.groupby("backend"):
         thr = g[m].median() + HIGH_ERR_MAD_K * mad(g[m])
@@ -328,8 +330,7 @@ def high_error(df, outdir, coupling_path):
     rng = np.random.default_rng(0)
     rows = []
     for b, g in flagged.groupby("backend"):
-        edges = cm[cm.backend == b][["q1", "q2"]].drop_duplicates().values
-        edges = np.unique(np.sort(edges, axis=1), axis=0)       # undirected
+        edges = undirected_edges(cm[cm.backend == b])[["q1", "q2"]].values
         n_q = int(max(g.qubit.max(), edges.max())) + 1
         hi = np.zeros(n_q, dtype=bool)
         hi[g.loc[g.high_error, "qubit"].values] = True
@@ -371,7 +372,7 @@ def glitches(df, outdir):
         "consecutive calibrations, not spikes inside a day.\n")
 
     events = []
-    for m in [c for c in METRICS if c in df.columns]:
+    for m in [c for c in QUESTION_METRICS if c in df.columns]:
         chip = df.groupby(["backend", "snapshot_time"])[m].transform("median")
         ratio_all = df[m] / chip.where(chip > 0)
         for (b, q), g in df.assign(_ratio=ratio_all, _chip=chip).groupby(["backend", "qubit"]):
@@ -399,7 +400,7 @@ def glitches(df, outdir):
         return
 
     obs = (df.melt(id_vars=["backend", "qubit", "snapshot_time"],
-                   value_vars=[c for c in METRICS if c in df.columns], var_name="metric")
+                   value_vars=[c for c in QUESTION_METRICS if c in df.columns], var_name="metric")
              .dropna(subset=["value"]).groupby(["backend", "metric"]).size().rename("n_obs"))
     rate = (ev.groupby(["backend", "metric", "direction"]).size().unstack(fill_value=0)
               .assign(total=lambda d: d.sum(axis=1)).join(obs))

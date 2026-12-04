@@ -20,14 +20,14 @@ Outputs in dashboard_data/
                       same calibration are collapsed into one event)
     events.csv        chip-wide events (stale data, chip-wide shifts)
     layout.csv        2-D position of every qubit on the heavy-hex lattice (same as plot_ibm.py)
-    edges.csv         coupling map
+    edges.csv         coupling map, each coupler once (q1 < q2)
 """
 
 from pathlib import Path
 
 import pandas as pd
 
-from common import METRICS, chip_layout, daily_medians, detect_chip_events
+from common import METRICS, chip_layout, daily_medians, detect_chip_events, undirected_edges
 
 ROOT = Path(__file__).resolve().parent
 CLEAN = ROOT / "ibm_summary" / "ibm_calibration_clean.csv"
@@ -89,7 +89,7 @@ def build_events(df):
 
 
 def build_layout():
-    cm = pd.read_csv(COUPLING)
+    cm = undirected_edges(pd.read_csv(COUPLING))
     pos = chip_layout(cm[["q1", "q2"]].values)
     pd.DataFrame([(q, x, y) for q, (x, y) in pos.items()], columns=["qubit", "x", "y"]) \
       .sort_values("qubit").to_csv(OUT / "layout.csv", index=False, float_format="%.5f")

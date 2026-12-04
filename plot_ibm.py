@@ -38,7 +38,7 @@ from matplotlib.patches import Patch, Rectangle
 
 from common import (BACKEND_COLORS, GRID, INK, INK_2, METRICS, SHIFT_COLOR, STALE_COLOR, all_days,
                     chip_layout, color_range, daily_medians, detect_chip_events, events_for, mlabel,
-                    mpl_cmap)
+                    mpl_cmap, worst_qubits)
 
 CMAP_DIV = LinearSegmentedColormap.from_list(   # blue <-> grey <-> red, grey midpoint
     "div", ["#256abf", "#f0efec", "#e34948"])
@@ -109,7 +109,6 @@ def fig_chip_maps(df, daily, graphs, backends, pos, outdir):
     for feat in FEATURES:
         if feat not in df.columns:
             continue
-        meta = METRICS[feat]
         med = df.groupby(["backend", "qubit"])[feat].median()
         norm = make_norm(feat, daily)
         cmap = mpl_cmap(feat)
@@ -125,7 +124,7 @@ def fig_chip_maps(df, daily, graphs, backends, pos, outdir):
                                           edgecolors="#9a9994", linewidths=0.6)
             coll.set_zorder(2)
             # label the 5 worst qubits (lowest coherence / highest error) next to the node
-            worst = (med[b].nlargest(5) if meta["better"] == "low" else med[b].nsmallest(5)).index
+            worst = worst_qubits(med[b], feat, 5).index
             for q in worst:
                 x, y = pos[q]
                 ax.annotate(str(q), (x, y), xytext=(0, 7), textcoords="offset points", ha="center",
