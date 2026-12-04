@@ -98,6 +98,31 @@ def transform(v, log):
     return np.log10(np.clip(v, LOG_FLOOR, None)) if log else v
 
 
+def log_ticks(*series):
+    """Tick values for a log axis covering the given data: 1-2-5 in every decade
+    (e.g. 20, 50, 100, 200); finer steps (1-2-3-5-7, then 1..9) when that leaves fewer
+    than three ticks inside the data; Plotly's own ticks for very narrow ranges.
+    With only powers of ten a range like 30-150 µs would get a single tick (100)."""
+    v = pd.concat([pd.Series(np.asarray(x, dtype=float)) for x in series]).dropna()
+    v = v[v > 0]
+    if v.empty:
+        return {}
+    lo, hi = v.min(), v.max()
+    decades = range(int(np.floor(np.log10(lo))), int(np.ceil(np.log10(hi))) + 1)
+    for steps in ((1, 2, 5), (1, 2, 3, 5, 7), (1, 2, 3, 4, 5, 6, 7, 8, 9)):
+        ticks = [k * 10.0 ** e for e in decades for k in steps]
+        # keep the ticks inside the data, plus one on each side so the ends are labelled
+        inside = [t for t in ticks if lo <= t <= hi]
+        below = [t for t in ticks if t < lo][-1:]
+        above = [t for t in ticks if t > hi][:1]
+        if len(inside) >= 3:
+            break
+    else:
+        return {}           # very narrow range: let Plotly choose the ticks
+    vals = below + inside + above
+    return dict(tickvals=vals, ticktext=[f"{t:g}" for t in vals])
+
+
 def colorbar(metric, log, lo, hi):
     cb = dict(title=dict(text=mlabel(metric), side="right", font=dict(size=11, color=INK_2)),
               thickness=10, len=0.85, outlinewidth=0, tickfont=dict(size=10, color=INK_2))
@@ -222,7 +247,7 @@ def fig_compare(metric, log, start, end, sel_backend):
     base_layout(fig, height=330, hovermode="x unified",
                 legend=dict(orientation="h", y=1.1, x=0, traceorder="normal"))
     fig.update_yaxes(title=f"{mlabel(metric)} across qubits", type="log" if log else "linear",
-                     dtick=1 if log else None)
+                     **(log_ticks(q[0.1], q[0.9]) if log else {}))
     return fig
 
 
@@ -342,7 +367,8 @@ def fig_qubit(backend, qubit, metrics, focus, log, start, end, resolution):
                               "<br>expected (vs. chip): %{customdata:.4g}<extra></extra>"), row=i, col=1)
         use_log = log if m == focus else METRICS[m]["log"]
         if use_log:
-            fig.update_yaxes(type="log", dtick=1, row=i, col=1)
+            gm = g[g.metric == m]
+            fig.update_yaxes(type="log", **log_ticks(s1[m], chip[m], gm.value), row=i, col=1)
     add_event_bands(fig, backend, focus, start, end, label=False, row="all", col=1)
     # make sure both glitch legend entries appear once if any glitch exists
     seen = set()
