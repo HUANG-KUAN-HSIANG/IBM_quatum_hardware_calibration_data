@@ -129,30 +129,31 @@ Small p (< 0.05) = high-error qubits cluster; large p = consistent with uniform 
 5. Q3  GLITCHES (sudden jumps of one qubit relative to the rest of its chip)
 ======================================================================
 Step 1: each value is divided by the chip median of the same backend and snapshot, so changes that hit the whole chip at once cancel out and only qubit-level changes remain.
-Step 2: glitch = this ratio differs from its rolling median over the previous 14 snapshots by robust z > 5.0 AND > 30% relative change.
+Step 2: glitch = this ratio differs from its rolling median over the previous 14 snapshots by robust z > 5.0 AND by more than 30% (T1, T2) / by a factor 2 up or down (x2 or /2) for readout_error.
+Error rates span several orders of magnitude and change by factors, so for them step 2 is done on the log10 scale (median, MAD and z-score included); x2 is +0.301 there.
 CAUTION: IBM publishes about one calibration per day, so this finds jumps between consecutive calibrations, not spikes inside a day.
 
       backend        metric  down   up  total  n_obs  glitches_per_1000_obs
       ibm_fez            T1  1598 1317   2915 101199                 28.805
       ibm_fez            T2  1616 1308   2924 100724                 29.030
-      ibm_fez readout_error   131 3690   3821 101244                 37.741
+      ibm_fez readout_error   182 1402   1584 101244                 15.645
  ibm_kingston            T1  1710 1299   3009 104315                 28.845
  ibm_kingston            T2  1610 1266   2876 104315                 27.570
- ibm_kingston readout_error   216 3577   3793 104988                 36.128
+ ibm_kingston readout_error   237 1253   1490 104988                 14.192
 ibm_marrakesh            T1  1786 1103   2889  98901                 29.211
 ibm_marrakesh            T2  1887 1603   3490  98856                 35.304
-ibm_marrakesh readout_error    75 6385   6460  99060                 65.213
+ibm_marrakesh readout_error   140 1940   2080  99060                 20.997
 
 Qubits with the most glitches (top 10 per backend, all metrics):
-  ibm_fez: [[11, 191], [101, 115], [5, 109], [103, 108], [113, 105], [64, 102], [21, 101], [8, 96], [80, 93], [148, 93]]
-  ibm_kingston: [[47, 125], [120, 117], [107, 103], [132, 102], [134, 102], [122, 96], [95, 96], [112, 94], [92, 93], [141, 91]]
-  ibm_marrakesh: [[108, 139], [43, 128], [27, 126], [24, 125], [67, 125], [94, 122], [47, 120], [41, 118], [66, 117], [152, 116]]
+  ibm_fez: [[11, 149], [101, 97], [103, 89], [113, 83], [74, 79], [152, 78], [5, 76], [64, 75], [21, 75], [148, 74]]
+  ibm_kingston: [[120, 106], [47, 87], [134, 87], [112, 84], [132, 83], [122, 80], [1, 79], [140, 73], [13, 73], [32, 72]]
+  ibm_marrakesh: [[108, 102], [94, 95], [88, 88], [152, 87], [40, 85], [22, 82], [57, 80], [91, 79], [37, 78], [47, 77]]
 
 Qubit-backend pairs with >= 1 glitch: 468
 Largest 5 events:
      backend  qubit        metric             snapshot_time  value  baseline  chip_median  rel_change  robust_z direction
-ibm_kingston    134 readout_error 2026-06-11 17:16:24+00:00  0.500     0.003        0.008     149.672   372.556        up
-ibm_kingston    154 readout_error 2026-06-11 17:16:24+00:00  0.514     0.004        0.008     140.058   535.260        up
-ibm_kingston    154 readout_error 2026-06-12 02:10:48+00:00  0.514     0.004        0.008     140.058   343.101        up
-ibm_kingston    154 readout_error 2026-06-12 07:35:08+00:00  0.418     0.003        0.007     126.151   245.030        up
-ibm_kingston    154 readout_error 2026-06-12 13:19:26+00:00  0.427     0.003        0.008     122.713   201.907        up
+ibm_kingston    134 readout_error 2026-06-11 17:16:24+00:00  0.500     0.003        0.008     150.811    10.822        up
+ibm_kingston    154 readout_error 2026-06-12 02:10:48+00:00  0.514     0.004        0.008     141.547    13.380        up
+ibm_kingston    154 readout_error 2026-06-11 17:16:24+00:00  0.514     0.004        0.008     141.547    21.808        up
+ibm_kingston    154 readout_error 2026-06-12 07:35:08+00:00  0.418     0.003        0.007     127.493     9.363        up
+ibm_kingston    154 readout_error 2026-06-12 13:19:26+00:00  0.427     0.003        0.008     124.020     7.622        up

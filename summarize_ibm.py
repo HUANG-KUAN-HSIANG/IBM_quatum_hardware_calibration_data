@@ -34,7 +34,8 @@ HIGH_ERR_MAD_K = 3.0                          # high error = median + K * MAD (a
 GLITCH_WINDOW = 14                            # snapshots in the rolling baseline (of the chip ratio)
 GLITCH_MIN_PERIODS = 7
 GLITCH_Z = 5.0                                # robust z-score threshold
-GLITCH_MIN_REL_CHANGE = 0.30                  # and at least 30% away from baseline
+GLITCH_MIN_REL_CHANGE = 0.30                  # T1, T2: and at least 30% away from baseline
+GLITCH_LOG_FACTOR = {"readout_error": 2.0}    # error rates: x2 or /2 instead (log scale)
 GAP_DAYS = 1.5                                # flag gaps between snapshots longer than this
 N_PERM = 10000
 # ----------------------------------------------------------------------------
@@ -351,7 +352,11 @@ def glitches(df, outdir):
     out("Step 1: each value is divided by the chip median of the same backend and snapshot, so "
         "changes that hit the whole chip at once cancel out and only qubit-level changes remain.")
     out(f"Step 2: glitch = this ratio differs from its rolling median over the previous {GLITCH_WINDOW} "
-        f"snapshots by robust z > {GLITCH_Z} AND > {GLITCH_MIN_REL_CHANGE:.0%} relative change.")
+        f"snapshots by robust z > {GLITCH_Z} AND by more than {GLITCH_MIN_REL_CHANGE:.0%} (T1, T2) / "
+        + ", ".join(f"by a factor {k:g} up or down (x{k:g} or /{k:g}) for {m}"
+                    for m, k in GLITCH_LOG_FACTOR.items()) + ".")
+    out("Error rates span several orders of magnitude and change by factors, so for them step 2 "
+        "is done on the log10 scale (median, MAD and z-score included); x2 is +0.301 there.")
     out("CAUTION: IBM publishes about one calibration per day, so this finds jumps between "
         "consecutive calibrations, not spikes inside a day.\n")
 
@@ -360,25 +365,35 @@ def glitches(df, outdir):
         # step 1: ratio = value / chip median of the same snapshot (chip-wide changes cancel out)
         chip = df.groupby(["backend", "snapshot_time"])[m].transform("median")
         ratio = df[m] / chip.where(chip > 0)
+        log = m in GLITCH_LOG_FACTOR
         for (b, q), g in df.assign(_ratio=ratio, _chip=chip).groupby(["backend", "qubit"]):
             g = g.set_index("snapshot_time")
             s = g["_ratio"].dropna()           # step 2 works on the ratio, not the raw value
+            if log:                            # error rates: log10, so x2 and /2 are +-0.301
+                s = np.log10(s[s > 0])
             if len(s) < GLITCH_MIN_PERIODS + 1:
                 continue
             prev = s.shift(1)
             base = prev.rolling(GLITCH_WINDOW, min_periods=GLITCH_MIN_PERIODS).median()
             dev = (prev - base).abs()
             scale = 1.4826 * dev.rolling(GLITCH_WINDOW, min_periods=GLITCH_MIN_PERIODS).median()
-            scale = scale.clip(lower=0.02 * base.abs()).replace(0, np.nan)   # floor: 2% of baseline
+            floor = np.log10(1.02) if log else 0.02 * base.abs()             # floor: 2% of baseline
+            scale = scale.clip(lower=floor).replace(0, np.nan)
             z = (s - base) / scale
-            rel = (s - base) / base.abs()
-            hit = (z.abs() > GLITCH_Z) & (rel.abs() > GLITCH_MIN_REL_CHANGE)
+            if log:
+                big = (s - base).abs() > np.log10(GLITCH_LOG_FACTOR[m])     # x2 or /2
+                expected, rel = 10 ** base, 10 ** (s - base) - 1             # back to normal units
+            else:
+                rel = (s - base) / base.abs()
+                big = rel.abs() > GLITCH_MIN_REL_CHANGE                      # +-30%
+                expected = base
+            hit = (z.abs() > GLITCH_Z) & big
             for t in s.index[hit.fillna(False)]:
                 chip_t = g.at[t, "_chip"]
                 events.append({"backend": b, "qubit": q, "metric": m, "snapshot_time": t,
                                # value in the original unit; baseline = expected value
                                # (baseline ratio x chip median at that snapshot)
-                               "value": g.at[t, m], "baseline": base[t] * chip_t,
+                               "value": g.at[t, m], "baseline": expected[t] * chip_t,
                                "chip_median": chip_t, "rel_change": rel[t],
                                "robust_z": z[t], "direction": "up" if rel[t] > 0 else "down"})
     ev = pd.DataFrame(events)

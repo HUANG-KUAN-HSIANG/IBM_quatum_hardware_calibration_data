@@ -468,7 +468,8 @@ page_qubit = page(
     html.Div(style=dict(display="flex", flexWrap="wrap", gap="14px"), children=[
         card("Time series", "Daily median of this qubit vs. the chip median. "
                             "Triangles = glitch events: sudden jumps of this qubit relative to the chip "
-                            "median (a change of the whole chip is not a glitch), detected by "
+                            "median (a change of the whole chip is not a glitch) - more than 30% "
+                            "for T1 / T2, a factor of 2 (×2 or ÷2) for readout error. Detected by "
                             "summarize_ibm.py.",
              graph("qubit-fig"), style=dict(flex="3 1 600px", minWidth="0")),
         card("Glitch events", None, html.Div(id="glitch-table"),
