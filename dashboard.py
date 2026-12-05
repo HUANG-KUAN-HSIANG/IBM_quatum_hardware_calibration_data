@@ -478,7 +478,7 @@ page_qubit = page(
 )
 
 # ----------------------------- authors (fill in) -----------------------------
-AUTHORS = "TME2 - Ilyes Raffaoui / Ze Hao / Kuan-Hsiang Huang"  # 作者名字
+AUTHORS = "TME2 - Ilyes Raffaoui / Ze Hao / Kuan-Hsiang Huang"
 
 app.layout = html.Div(style=dict(fontFamily=FONT, background=PAGE, color=INK, minHeight="100vh",
                                  padding="20px 28px"), children=[
