@@ -477,9 +477,16 @@ page_qubit = page(
     ]),
 )
 
+# ----------------------------- authors (fill in) -----------------------------
+AUTHORS = "TME2 - Ilyes Raffaoui / Ze Hao / Kuan-Hsiang Huang"  # 作者名字
+
 app.layout = html.Div(style=dict(fontFamily=FONT, background=PAGE, color=INK, minHeight="100vh",
                                  padding="20px 28px"), children=[
-    html.H1("IBM Quantum Calibration Explorer", style=dict(margin="0", fontSize="22px")),
+    html.Div(style=dict(display="flex", justifyContent="space-between", alignItems="baseline",
+                        flexWrap="wrap", gap="12px"), children=[
+        html.H1("IBM Quantum Calibration Explorer", style=dict(margin="0", fontSize="22px")),
+        html.Div(AUTHORS, style=dict(fontSize="13px", fontWeight=600, color=INK)),
+    ]),
     html.P("Daily calibration of 156 qubits on three IBM Heron chips (ibm_fez, ibm_kingston, "
            "ibm_marrakesh), 31 Mar – 27 Sep 2026. Each value is the daily median of the 6-hourly "
            "calibration snapshots.",
