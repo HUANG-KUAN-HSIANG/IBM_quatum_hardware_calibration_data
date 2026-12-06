@@ -1,0 +1,8 @@
+# LaTeX auxiliary files (build.sh removes them; the PDFs are kept)
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz

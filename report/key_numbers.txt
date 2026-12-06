@@ -1,0 +1,80 @@
+n_rows: 305292
+n_snapshots: {'ibm_fez': 649, 'ibm_kingston': 673, 'ibm_marrakesh': 635}
+first: 2026-03-31 13:59:22+00:00
+last: 2026-09-27 14:13:05+00:00
+share_repeated_value: {'T1': 0.762, 'T2': 0.753, 'readout_error': 0.162}
+new_values_per_qubit_day: {'T1': 0.86, 'T2': 0.9, 'readout_error': 3.04}
+median_T1_ibm_fez: 133.7654
+p10_p90_ratio_T1_ibm_fez: 1.6441
+median_T1_ibm_kingston: 253.9346
+p10_p90_ratio_T1_ibm_kingston: 1.7878
+median_T1_ibm_marrakesh: 184.6828
+p10_p90_ratio_T1_ibm_marrakesh: 2.3006
+median_T2_ibm_fez: 107.7965
+p10_p90_ratio_T2_ibm_fez: 4.9148
+median_T2_ibm_kingston: 141.9336
+p10_p90_ratio_T2_ibm_kingston: 7.3712
+median_T2_ibm_marrakesh: 91.1514
+p10_p90_ratio_T2_ibm_marrakesh: 6.2415
+median_readout_error_ibm_fez: 0.0099
+p10_p90_ratio_readout_error_ibm_fez: 7.5408
+median_readout_error_ibm_kingston: 0.0082
+p10_p90_ratio_readout_error_ibm_kingston: 5.1395
+median_readout_error_ibm_marrakesh: 0.0101
+p10_p90_ratio_readout_error_ibm_marrakesh: 5.0594
+T1_chip_median_change_mid_may_ibm_fez: -0.3338
+T1_chip_median_change_mid_may_ibm_kingston: -0.3702
+T1_chip_median_change_mid_may_ibm_marrakesh: -0.0529
+var_share_qubit_T1_min: 0.487
+var_share_qubit_T1_max: 0.6862
+var_share_day_T1_max: 0.077
+rank_rho_T1_lag1: 0.7414
+rank_rho_T1_lag20: 0.6707
+var_share_qubit_T2_min: 0.7099
+var_share_qubit_T2_max: 0.8795
+var_share_day_T2_max: 0.0249
+rank_rho_T2_lag1: 0.9394
+rank_rho_T2_lag20: 0.9083
+var_share_qubit_readout_error_min: 0.7031
+var_share_qubit_readout_error_max: 0.7768
+var_share_day_readout_error_max: 0.0671
+rank_rho_readout_error_lag1: 0.927
+rank_rho_readout_error_lag20: 0.7222
+q2_ibm_fez: {'n_high': 33, 'observed': 5, 'expected': 7.7, 'p': 0.926}
+q2_ibm_kingston: {'n_high': 34, 'observed': 10, 'expected': 8.1, 'p': 0.265}
+q2_ibm_marrakesh: {'n_high': 28, 'observed': 8, 'expected': 5.5, 'p': 0.163}
+example_readout_error: [['2026-04-07 14:28', 0.4385, 0.0843], ['2026-04-08 20:25', 0.3943, 0.0843], ['2026-04-10 02:21', 0.4821, 0.1045], ['2026-04-16 14:13', 0.4985, 0.0946], ['2026-04-16 20:26', 0.1846, 0.0922], ['2026-04-20 19:35', 0.3748, 0.0942], ['2026-04-21 02:32', 0.3812, 0.095], ['2026-04-22 08:31', 0.2616, 0.0938], ['2026-05-10 20:25', 0.2734, 0.0924], ['2026-05-13 02:15', 0.0325, 0.1379], ['2026-05-13 13:16', 0.0336, 0.1342], ['2026-05-13 20:27', 0.0365, 0.1223], ['2026-05-14 02:32', 0.0375, 0.1227], ['2026-05-17 07:45', 0.2781, 0.0379], ['2026-05-25 06:47', 0.1298, 0.0489], ['2026-05-27 02:28', 0.1184, 0.053], ['2026-05-27 08:15', 0.2274, 0.0528], ['2026-05-28 20:23', 0.4058, 0.0433], ['2026-05-29 02:23', 0.4081, 0.0439], ['2026-05-29 08:28', 0.4225, 0.0437], ['2026-05-29 13:54', 0.2507, 0.0424]]
+example_T1: [['2026-05-14 02:32', 59.662, 102.9026], ['2026-05-19 02:23', 85.6082, 57.6793]]
+rate_T1_ibm_fez: 1.1303
+rate_T1_ibm_kingston: 1.185
+rate_T1_ibm_marrakesh: 1.0855
+rate_T2_ibm_fez: 1.1517
+rate_T2_ibm_kingston: 1.1291
+rate_T2_ibm_marrakesh: 1.3472
+rate_readout_error_ibm_fez: 1.5374
+rate_readout_error_ibm_kingston: 1.3343
+rate_readout_error_ibm_marrakesh: 2.0021
+glitch_day_max_ibm_fez: ('2026-05-14', 92)
+glitch_day_median_ibm_fez: 17.0
+glitch_day_max_ibm_kingston: ('2026-05-14', 83)
+glitch_day_median_ibm_kingston: 16.0
+glitch_day_max_ibm_marrakesh: ('2026-05-14', 114)
+glitch_day_median_ibm_marrakesh: 20.0
+glitches_per_qubit_median: 23.0
+glitches_per_qubit_min: 1
+glitches_per_qubit_max: 53
+qubits_without_glitch: 0
+top10pct_share: 0.1605
+glitch_counts: {'T1': 3177, 'T2': 3390, 'readout_error': 4555}
+glitch_share_worse: {'T1': 0.573, 'T2': 0.54, 'readout_error': 0.892}
+cv_range_T1: (0.2347, 0.2714)
+cv_range_T2: (0.209, 0.346)
+day_to_day_change: {'T1': {'ibm_fez': 0.149, 'ibm_kingston': 0.127, 'ibm_marrakesh': 0.16}, 'T2': {'ibm_fez': 0.124, 'ibm_kingston': 0.108, 'ibm_marrakesh': 0.211}, 'readout_error': {'ibm_fez': 0.132, 'ibm_kingston': 0.154, 'ibm_marrakesh': 0.251}}
+neighbour_corr_ibm_fez: (-0.265, 1.0)
+deg3_vs_deg2_readout_ratio_ibm_fez: 2.16
+neighbour_corr_ibm_kingston: (0.124, 0.055)
+deg3_vs_deg2_readout_ratio_ibm_kingston: 1.08
+neighbour_corr_ibm_marrakesh: (0.189, 0.005)
+deg3_vs_deg2_readout_ratio_ibm_marrakesh: 1.37
+cross_chip_overlap: {'observed': 27, 'expected': 19.2, 'p': 0.023, 'all_three': [51, 83, 113]}
+glitch_total: 11122
