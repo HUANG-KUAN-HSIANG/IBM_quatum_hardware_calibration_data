@@ -174,17 +174,28 @@ driven by the few broken qubits.
 % =====================================================================
 \section{Q2 --- clustering of high-error qubits}
 
-\paragraph{High-error rule} For each qubit we take its mean readout error over all snapshots.
-Within each backend, a qubit is high-error if this mean exceeds
-$\mathrm{median} + k\cdot\mathrm{MAD}$ over the 156 qubits, with $k=3$ and MAD the (unscaled)
-median absolute deviation. Median and MAD are used instead of mean and standard deviation
+\paragraph{High-error rule} For each qubit $q$ of a backend let $\bar e_q$ be its mean readout
+error over all snapshots. The median absolute deviation (MAD) of the 156 values is
+\[
+  \mathrm{MAD} = \operatorname*{median}_{q}\,\bigl|\bar e_q - \operatorname*{median}_{q'}\bar e_{q'}\bigr| ,
+\]
+used here unscaled (without the factor 1.4826 of Section~\ref{sec:q3}). Qubit $q$ is
+high-error, $h_q = 1$, if
+\[
+  \bar e_q > \operatorname*{median}_{q'}\bar e_{q'} + k\cdot\mathrm{MAD}, \qquad k = 3,
+\]
+and $h_q = 0$ otherwise. Median and MAD are used instead of mean and standard deviation
 because the few broken qubits (readout error 30--50\pc) would otherwise inflate the threshold.
 The thresholds are 2.6\pc, 2.1\pc{} and 3.5\pc, and 33, 34 and 28 qubits are flagged. Because
 the distribution of readout error is very skewed, the rule applied on the linear scale flags
 about a fifth of the qubits; we therefore also ran it on the log scale (below).
 
 \paragraph{Permutation test} Statistic: the number of couplers whose two qubits are both
-high-error. Null hypothesis: the high-error qubits are placed at random among the 156 positions,
+high-error,
+\[
+  N = \sum_{(i,j)\in E} h_i\,h_j ,
+\]
+where $E$ is the set of the 176 couplers of the chip, each counted once. Null hypothesis: the high-error qubits are placed at random among the 156 positions,
 with the coupling map fixed. We draw 10,000 random placements of the same number of high-error
 qubits and report the one-sided p-value $(1+\#\{\text{null}\ge\text{observed}\})/(1+10{,}000)$.
 This test uses the real heavy-hex graph, so it automatically accounts for the fact that some
@@ -223,8 +234,13 @@ couplers.}
 \end{table}
 
 \paragraph{Same position on different chips} Because the three chips share one design, qubit $i$
-is at the same position on each. Statistic: the number of positions that are high-error on both
-chips of a pair, summed over the three pairs (observed 27). Null: each chip's high-error set is
+is at the same position on each. With $H_A$ the set of high-error positions of chip $A$, the statistic is
+the number of positions that are high-error on both chips of a pair, summed over the three pairs:
+\[
+  O = |H_{\textrm{fez}}\cap H_{\textrm{kingston}}| + |H_{\textrm{fez}}\cap H_{\textrm{marrakesh}}|
+      + |H_{\textrm{kingston}}\cap H_{\textrm{marrakesh}}|
+\]
+(observed $O=27$). Null: each chip's high-error set is
 drawn at random with its own size (10,000 times; mean 19.2, $p=0.023$). Positions 51, 83 and 113
 are high-error on all three chips.
 
