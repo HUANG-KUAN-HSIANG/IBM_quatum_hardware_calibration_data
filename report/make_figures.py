@@ -375,6 +375,52 @@ def fig7_glitch_when_who(ev, per_day, numbers):
     save(fig, "fig7_glitch_when_who")
 
 
+def fig8_profiles(d, ev, numbers):
+    """Qubit profiles: PCA of 7 per-qubit features and k-means with silhouette scores."""
+    f = A.qubit_profiles(d, ev)
+    z = A.standardise_within_chip(f)
+    scores, load, var = A.profile_pca(z)
+    scan, labels = A.kmeans_scan(z)
+    best = int(scan.loc[scan.silhouette.idxmax(), "k"])
+    lab = labels[best]
+    odd = lab == lab.value_counts().idxmin()          # smallest k-means group
+
+    fig, (a, b) = plt.subplots(1, 2, figsize=(WIDTH, 2.75), gridspec_kw=dict(width_ratios=[1.45, 1]))
+    a.scatter(scores.PC1[~odd], scores.PC2[~odd], s=7, color=NORMAL, lw=0, label="other qubits")
+    a.scatter(scores.PC1[odd], scores.PC2[odd], s=12, color=WORSE, lw=0,
+              label=f"smallest k-means group ({odd.sum()} qubits)")
+    a.set_xlabel(f"PC1 ({var[0]:.0%} of variance): more variability and glitches  →")
+    a.set_ylabel(f"PC2 ({var[1]:.0%}): higher T$_1$, T$_2$,\nlower readout error  →")
+    a.set_title("a   One cloud, plus a few erratic qubits")
+    a.legend(loc="lower left", fontsize=6.5, handletextpad=0.2, markerscale=1.3)
+
+    b.fill_between(scan.k, 0, scan.null_max, color=GRID, lw=0)
+    b.plot(scan.k, scan.null_mean, color=MUTED, lw=1, ls="--")
+    b.plot(scan.k, scan.silhouette, color=INK, lw=1.6, marker="o", ms=3.5)
+    b.axhline(0.25, color=WORSE, lw=0.8, ls=":")
+    b.text(8, 0.256, "below 0.25: no substantial structure", fontsize=6.5, color=WORSE, va="bottom", ha="right")
+    b.annotate(f"real qubits (best: k = {best})", (best, scan.silhouette.max()), xytext=(0, 7),
+               textcoords="offset points", fontsize=6.5, color=INK, ha="center")
+    b.text(8, 0.02, "cloud without clusters\n(20 simulations)", fontsize=6.5, color=INK_2, ha="right")
+    b.set_ylim(0, 0.32)
+    b.set_xlabel("Number of k-means clusters k")
+    b.set_ylabel("Silhouette score")
+    b.set_title("b   No clear qubit types")
+    fig.tight_layout(w_pad=2)
+    save(fig, "fig8_profiles")
+
+    g = f.assign(group=np.where(odd, "small", "rest")).groupby("group")
+    numbers.update(
+        profile_n_qubits=len(f), profile_pca_var=[round(v, 3) for v in var[:4]],
+        profile_best_k=best,
+        profile_silhouette=scan.set_index("k").silhouette.round(3).to_dict(),
+        profile_null_max=scan.set_index("k").null_max.round(3).to_dict(),
+        profile_cluster_sizes=scan.set_index("k").sizes.to_dict(),
+        profile_small_group=sorted(f"{b[4:]} {q}" for b, q in lab[odd].index),
+        profile_small_vs_rest_median=g.median().round(3).to_dict())
+    numbers["_profile_scan"], numbers["_profile_load"] = scan, load
+
+
 # ----------------------------- tables (technical report) ----------------------
 def tex_table(name, header, rows, align):
     TAB.mkdir(exist_ok=True)
@@ -459,6 +505,23 @@ def tables(df, d, he_tests, numbers):
     tex_table("tab_q3_sensitivity", ["Setting", "T$_1$", "T$_2$", "Readout", "per qubit-month",
                                      "readout worse"], rows, "lrrrrr")
 
+    # qubit profiles: PCA loadings and the smallest k-means group against the rest
+    load, scan = numbers["_profile_load"], numbers["_profile_scan"]
+    med = numbers["profile_small_vs_rest_median"]
+    names = {"level_T1": r"T$_1$ level", "level_T2": r"T$_2$ level",
+             "level_readout_error": "readout-error level", "var_T1": r"T$_1$ variability",
+             "var_T2": r"T$_2$ variability", "var_readout_error": "readout-error variability",
+             "glitches": "glitch count"}
+    rows = [[names[f], f"{load.PC1[f]:+.2f}", f"{load.PC2[f]:+.2f}",
+             f"{med[f]['rest']:.2f}" if f != "glitches" else f"{med[f]['rest']:.0f}",
+             f"{med[f]['small']:.2f}" if f != "glitches" else f"{med[f]['small']:.0f}"] for f in names]
+    tex_table("tab_profiles", ["Feature", "PC1", "PC2", "Median, others", "Median, small group"],
+              rows, "lrrrr")
+    rows = [[int(r.k), f"{r.silhouette:.3f}", f"{r.null_mean:.3f}", f"{r.null_max:.3f}",
+             " / ".join(str(n) for n in r.sizes)] for r in scan.itertuples()]
+    tex_table("tab_kmeans", ["$k$", "Silhouette", "Null mean", "Null max", "Cluster sizes"],
+              rows, "rrrrl")
+
 
 # ----------------------------- main -------------------------------------------
 def main():
@@ -492,12 +555,14 @@ def main():
     rates = A.glitch_rates(ev, df)
     fig6_glitch_rates(rates, numbers)
     fig7_glitch_when_who(ev, A.qubits_glitching_per_day(ev), numbers)
+    fig8_profiles(d, ev, numbers)
     numbers["glitch_counts"] = ev.groupby("metric").size().to_dict()
     numbers["glitch_share_worse"] = ev.groupby("metric").worse.mean().round(3).to_dict()
 
     tables(df, d, tests, numbers)
 
-    numbers.pop("_events")
+    for k in ("_events", "_profile_scan", "_profile_load"):
+        numbers.pop(k)
     def plain(v):
         """numpy scalars -> plain Python numbers, floats rounded (readable text file)."""
         if isinstance(v, dict):

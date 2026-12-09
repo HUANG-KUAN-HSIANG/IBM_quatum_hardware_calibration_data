@@ -63,7 +63,7 @@ cd report && latexmk -pdf visual_report.tex technical_report.tex
 \end{lstlisting}
 \texttt{make\_figures.py} runs in about 25 seconds. Permutation tests use fixed random seeds, so
 every number is reproducible exactly. Software used: Python 3.13, pandas 3.0, NumPy 2.5,
-SciPy 1.18, Matplotlib 3.11, NetworkX 3.7, Dash 4.5, \TeX{} Live 2023.
+SciPy 1.18, scikit-learn 1.9, Matplotlib 3.11, NetworkX 3.7, Dash 4.5, \TeX{} Live 2023.
 
 % =====================================================================
 \section{Data acquisition}
@@ -129,6 +129,7 @@ axes in time series.
 
 % =====================================================================
 \section{\texorpdfstring{Q1 --- stability of \Tone{} and \Ttwo}{Q1 --- stability of T1 and T2}}
+\label{sec:q1}
 
 \paragraph{Windows} For each backend, the windows are the last 30, 60, 90 and 180 days before the
 last snapshot. In each window and for each qubit with at least three values, the coefficient of
@@ -345,6 +346,87 @@ that are increases.}
 Rates are the number of glitches divided by the number of qubits (156) and by the length of the
 observation period of the backend (180 days), times 30. The visual report's Figure~7 counts,
 per day, the qubits with at least one glitch of any metric.
+
+% =====================================================================
+\section{Qubit profiles: PCA and k-means}
+\label{sec:profiles}
+
+This analysis (Section~6 and Figure~8 of the visual report) combines the three questions: do
+the qubits fall into a few \emph{types}? It uses \texttt{scikit-learn} (\texttt{PCA},
+\texttt{KMeans}, \texttt{silhouette\_score}); the code is \texttt{qubit\_profiles},
+\texttt{profile\_pca} and \texttt{kmeans\_scan} in \texttt{analysis.py}.
+
+\paragraph{Features} Each qubit $q$ is described by seven numbers computed from its daily values
+$x_{q,d}$ (Section~\ref{sec:q1}): for each metric $m\in\{T_1, T_2, \text{readout error}\}$ a
+\emph{level} and a \emph{variability},
+\[
+  \mathrm{level}_{q,m} = \operatorname*{median}_d \log_{10} x_{q,d}, \qquad
+  \mathrm{var}_{q,m} = \operatorname{sd}_d\, \log_{10} x_{q,d},
+\]
+and the number of glitch events of the qubit (all metrics, Section~\ref{sec:q3}). The standard
+deviation of the logarithm is a relative measure, like the coefficient of variation, but it also
+works for the readout error, whose values span orders of magnitude. Qubit 146 of \kingston{} has
+no \Tone{} or \Ttwo{} values at all and is left out, so 467 qubits remain.
+
+\paragraph{Standardisation} Every feature is standardised within its backend,
+$z = (f-\bar f_b)/s_b$. The features have different units, and standardising within the chip
+removes the differences between chips (\kingston{} has longer \Tone), so the clusters describe
+types of qubits rather than the three machines.
+
+\paragraph{PCA} The first two principal components explain 29\pc{} and 22\pc{} of the variance
+(the next ones 14\pc{} and 12\pc). Table~\ref{tab:profiles} gives the loadings. PC1 loads on the
+three variabilities and the glitch count (and on the \Ttwo{} level): it measures
+\emph{instability}. PC2 loads on high \Tone{} and \Ttwo{} levels and a low readout error: it
+measures \emph{quality}. Levels and variabilities are only weakly correlated
+($|r|\le 0.26$; \Tone{} level and glitch count: $r=0.01$), which is why they end up on different
+components.
+
+\begin{table}[htb]
+\centering\small
+\input{tables/tab_profiles}
+\caption{PCA loadings of the seven standardised features, and medians of the raw features for
+the smallest $k$-means group ($k=3$, 19 qubits) and for the other qubits. Levels and
+variabilities are in $\log_{10}$ units: a variability of 0.44 means a typical day-to-day factor
+of $10^{0.44}\approx 2.8$.}
+\label{tab:profiles}
+\end{table}
+
+\paragraph{k-means and silhouette} $k$-means is run on all seven standardised features for
+$k=2,\dots,8$ (20 initialisations, fixed seed). The quality of a partition is measured with the
+mean silhouette score: for qubit $i$, with $a_i$ its mean distance to the qubits of its own
+cluster and $b_i$ its mean distance to the qubits of the nearest other cluster,
+\[
+  s_i = \frac{b_i - a_i}{\max(a_i, b_i)} \in [-1, 1].
+\]
+Values near 1 mean well-separated clusters; below about 0.25 there is no substantial structure
+(Kaufman and Rousseeuw's rule of thumb). We pick the $k$ with the highest mean score.
+
+\paragraph{Null model} $k$-means always returns $k$ groups, even in data without any. As a
+reference we draw 20 cluster-free data sets: Gaussian clouds with the same number of qubits and the
+same covariance matrix as the real features, and run the same procedure on them
+(Table~\ref{tab:kmeans}). The real scores are above the null range for $k\ge3$, but all stay below
+0.2. The excess is mostly due to a few extreme qubits that a Gaussian cloud does not have, not to
+well-separated groups.
+
+\begin{table}[htb]
+\centering\small
+\input{tables/tab_kmeans}
+\caption{Mean silhouette score of $k$-means on the real qubits and on 20 cluster-free Gaussian
+clouds with the same covariance (mean and maximum), with the sizes of the real clusters.}
+\label{tab:kmeans}
+\end{table}
+
+\paragraph{Result} The best $k$ is 3 (silhouette 0.195). Two large groups (276 and 172 qubits)
+cut the continuous cloud in two, mainly along the \Ttwo{} level. The third group is the only
+distinct one: 19 qubits (7 on \fez, 8 on \kingston, 4 on \marrakesh) whose readout error is about
+twice as high and varies almost three times as much from day to day, with 1.5 times as many
+glitches (Table~\ref{tab:profiles}). It contains qubit 51 of \fez, the example of the visual
+report's Figure~5.
+
+\paragraph{Limitations} $k$-means looks for round clusters of similar size and is sensitive to
+extreme values; the features and their standardisation are our choices; and the glitch count
+depends on the glitch parameters of Section~\ref{sec:q3}. The conclusion ``no clear types, a
+small group of erratic qubits'' should be read with these choices in mind.
 
 % =====================================================================
 \section{Visual design}

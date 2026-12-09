@@ -23,22 +23,22 @@
 \textbf{In short.} We followed all 468 qubits of three IBM quantum computers every six hours
 from April to September 2026.
 \begin{itemize}[topsep=3pt]
-\item \textbf{Stability (Q1).} A qubit's values move by about 15\pc{} from one day to the next,
-      but \emph{which} qubits are good or bad hardly changes over six months.
-\item \textbf{Clustering (Q2).} Qubits with a high readout error are scattered over the chip;
-      they are not neighbours more often than chance would give.
-\item \textbf{Glitches (Q3).} A typical qubit has about four sudden jumps per month. Every qubit has
-      them, and on one day in May between half and three quarters of all qubits jumped at once.
+\item \textbf{Stability (Q1).} Values move about 15\pc{} a day, but \emph{which} qubits are good
+      or bad hardly changes over six months.
+\item \textbf{Clustering (Q2).} High-error qubits are scattered; they are not neighbours more
+      often than chance would give.
+\item \textbf{Glitches (Q3).} A typical qubit jumps suddenly about four times a month; on 14~May,
+      half to three quarters of all qubits jumped at once.
+\item \textbf{Types.} Qubits form one continuous cloud, without clear types.
 \end{itemize}
 \end{keybox}
 
 % ----------------------------------------------------------------- 1
 \section{Why look at calibration data?}
 
-Real qubits are imperfect: they lose their state after a short time and are sometimes read out
-wrongly. IBM therefore measures every qubit of its machines several times a day and publishes the
-results, which users rely on to choose the qubits for their programs. How far can these numbers
-be trusted? We study three questions:
+Real qubits are imperfect: they lose their state quickly and are sometimes read out wrongly.
+IBM measures every qubit several times a day and publishes the results, which users rely on to
+choose qubits. How far can these numbers be trusted? We study three questions:
 \begin{enumerate}[label=\textbf{Q\arabic*.}, leftmargin=2.2em]
 \item How stable are \Tone{} and \Ttwo{} over 30, 60, 90 and 180 days?
 \item Are high-error qubits clustered together on the chip, or spread uniformly?
@@ -48,42 +48,37 @@ be trusted? We study three questions:
 % ----------------------------------------------------------------- 2
 \section{Three chips, 156 qubits each}
 
-Every six hours from 31~March to 27~September 2026, we downloaded the calibration of three IBM
-computers, \fez, \kingston{} and \marrakesh: 1,957 snapshots and 305,292 qubit measurements. The three chips share the same design (156 qubits on a ``heavy-hex''
-lattice, Figure~\ref{fig:clustering}) but are different physical devices. We use three numbers
-per qubit:
+Every six hours from 31~March to 27~September 2026 we downloaded the calibration of \fez,
+\kingston{} and \marrakesh: 1,957 snapshots and 305,292 qubit measurements. The chips share one
+design (156 qubits on a ``heavy-hex'' lattice, Figure~\ref{fig:clustering}) but are different
+devices. We use three numbers per qubit:
 \begin{itemize}
-\item \textbf{\Tone} (relaxation time, in microseconds): how long the qubit keeps its energy.
-      Longer is better.
-\item \textbf{\Ttwo} (dephasing time): how long it keeps its phase, the ``quantum'' part of
-      its state. Longer is better.
-\item \textbf{Readout error}: the probability that measuring the qubit gives the wrong answer.
-      Lower is better.
+\item \textbf{\Tone} (relaxation time, \textmu s): how long the qubit keeps its energy; longer is better.
+\item \textbf{\Ttwo} (dephasing time, \textmu s): how long it keeps its phase; longer is better.
+\item \textbf{Readout error}: probability that a measurement gives the wrong answer; lower is better.
 \end{itemize}
 
 \begin{figure}[htb]
 \centering
 \includegraphics{fig1_overview}
-\caption{\textbf{Qubits differ much more than chips do.} Each dot is one qubit, placed at its
-median over the 180 days; the black bar is the median of the chip. Note the log scales: within a
-chip, the 10th and 90th percentile qubits differ by a factor of about 5--7 in \Ttwo{} and
-readout error.}
+\caption{\textbf{Qubits differ much more than chips do.} Each dot is one qubit at its 180-day
+median; black bar: chip median. Log scales: within a chip, the 10th and 90th percentile qubits
+differ by a factor of about 5--7 in \Ttwo{} and readout error.}
 \label{fig:overview}
 \end{figure}
 
 Figure~\ref{fig:overview} sets the scene. \kingston{} has the longest-lived qubits (median \Tone{}
-of 254\us{} against 185\us{} on \marrakesh{} and 134\us{} on \fez), while the median readout
-error is about 1\pc{} on all three. Inside each chip, however, qubits differ enormously. A few are
-practically broken, with readout errors of 30--50\pc{}, close to a coin toss.
+254\us, against 185\us{} on \marrakesh{} and 134\us{} on \fez); the median readout error is about
+1\pc{} on all three. Within each chip, qubits differ enormously; a few are practically broken,
+with readout errors of 30--50\pc, close to a coin toss.
 
 % ----------------------------------------------------------------- 3
 \section{Q1 \,·\, Values fluctuate, rankings persist}
 
-At the level of a whole chip, the picture is calm (Figure~\ref{fig:timeline}). The median \Tone{}
-and \Ttwo{} of each chip move little over six months, with one exception: on 14--15~May the
-median \Tone{} of \fez{} and \kingston{} fell by about a third overnight (33\pc{} and 37\pc).
-\fez{} recovered after about two weeks, \kingston{} after three. A change that hits a whole chip at
-once points to the machine or its calibration procedure rather than to individual qubits.
+At chip level the picture is calm (Figure~\ref{fig:timeline}): the chip medians move little,
+except on 14--15~May, when the median \Tone{} of \fez{} and \kingston{} fell by a third overnight
+(33\pc{} and 37\pc), recovering after two and three weeks. A change hitting a whole chip points to
+the machine or its calibration procedure.
 
 \begin{figure}[htb]
 \centering
@@ -95,9 +90,8 @@ qubits of each chip. Breaks in the lines are days without data.}
 
 Individual qubits are far less calm. Over the last 30, 60, 90 and 180 days, the typical qubit's
 \Tone{} has a coefficient of variation (standard deviation divided by mean) of 0.23--0.27, and,
-surprisingly, this barely depends on the window: on \fez{} it is 0.24 over 30 days and 0.26 over
-180 days. \Ttwo{} behaves the same way (0.21--0.23 on \fez{} and \kingston{}, 0.32--0.35 on
-\marrakesh). The variability is not a slow drift that accumulates over months but is already
+surprisingly, this barely depends on the window (on \fez, 0.24 over 30 days and 0.26 over
+180 days); \Ttwo{} behaves the same way. The variability is not a slow drift but is already
 present within a month: from one day to the next, a qubit's \Tone{} typically changes by
 13--16\pc.
 
@@ -105,60 +99,51 @@ present within a month: from one day to the next, a qubit's \Tone{} typically ch
 \centering
 \includegraphics{fig3_stability}
 \caption{\textbf{Which qubit you use matters more than when you use it.} (a) Share of the
-variation of all daily values explained by the identity of the qubit, by the day (changes of the
-whole chip), and by the rest, a qubit changing on its own. (b) Rank correlation between the
-weekly values of all qubits, as a function of the time between the two weeks (average of the
-three chips).}
+variation of all daily values explained by the qubit, by the day (whole-chip changes) and by the
+rest. (b) Rank correlation between the weekly values of all qubits, against the time between the
+two weeks (mean of the three chips).}
 \label{fig:stability}
 \end{figure}
 
 Do these fluctuations reshuffle the qubits? Figure~\ref{fig:stability}a splits the variation of
 all daily values into three parts. Knowing \emph{which qubit} it is explains 49--69\pc{} of the
 variation of \Tone{} and 70--88\pc{} for \Ttwo{} and readout error. Knowing \emph{which day} it is
-explains at most 8\pc. Figure~\ref{fig:stability}b asks the question directly: if we rank all
-qubits by their value in one week, how similar is the ranking some weeks later? For \Ttwo, the
-rank correlation stays above 0.9 even 20 weeks later. For \Tone{} it drops to 0.74 after one week
-(the day-to-day noise) but then hardly decreases further (0.67 after 20 weeks). Only the readout
-error slowly reshuffles, from 0.93 to 0.72.
+explains at most 8\pc. Figure~\ref{fig:stability}b ranks all qubits in one week and compares
+with the ranking some weeks later. For \Ttwo, the rank correlation stays above 0.9 even after 20
+weeks. For \Tone{} it drops to 0.74 after one week (day-to-day noise) but hardly decreases further
+(0.67 after 20 weeks). Only the readout error slowly reshuffles, from 0.93 to 0.72.
 
-\paragraph{Answer to Q1} Over every window from 30 to 180 days, \Tone{} and \Ttwo{} of a single
-qubit fluctuate by about a quarter of their mean, and longer windows add little extra
-variation. The fluctuations do not wash out the differences between qubits: a good qubit
+\paragraph{Answer to Q1} Over every window from 30 to 180 days, \Tone{} and \Ttwo{} of a qubit
+fluctuate by about a quarter of their mean, and longer windows add little. Yet a good qubit
 usually stays good for months.
 
 % ----------------------------------------------------------------- 4
 \section{Q2 \,·\, Bad qubits are scattered, not clustered}
 
-If bad qubits came in groups, a local defect could be damaging a whole region of the chip.
-We call a qubit \emph{high-error} if its mean readout error over the six months is unusually
-high for its chip: above the median plus three median absolute deviations, a rule that is not
-pulled up by the broken qubits themselves. This flags 33 qubits on \fez, 34 on \kingston{} and
-28 on \marrakesh{} (readout error above 2.6\pc, 2.1\pc{} and 3.5\pc).
+If bad qubits came in groups, a local defect could be damaging a region of the chip. We call a
+qubit \emph{high-error} if its mean readout error is above its chip's median plus three median
+absolute deviations, a rule not pulled up by the broken qubits. This flags 33, 34 and 28 qubits
+(readout error above 2.6\pc, 2.1\pc{} and 3.5\pc).
 
 \begin{figure}[htb]
 \centering
 \includegraphics{fig4_clustering}
-\caption{\textbf{High-error qubits are not neighbours more often than chance.} Top: the 156
-qubits (dots) and their couplers (lines) on the heavy-hex lattice; red dots are high-error qubits,
-red lines join two high-error neighbours. Bottom: number of such neighbouring pairs when the same
-number of high-error qubits is placed at random, 10,000 times; the red line is the real chip.}
+\caption{\textbf{High-error qubits are not neighbours more often than chance.} Top: qubits
+(dots) and couplers (lines); red: high-error qubits and links between two of them. Bottom: number
+of such pairs for 10,000 random placements of the same number of high-error qubits; red line:
+the real chip.}
 \label{fig:clustering}
 \end{figure}
 
-To test for clustering we count the couplers that join two high-error qubits and compare that
-count with what random placements give (Figure~\ref{fig:clustering}). On \fez{} there are 5 such
-pairs where chance gives 7.7 on average; on \kingston{} 10 against 8.1; on \marrakesh{} 8
-against 5.5. Random placements produce as many pairs or more in 93\pc, 27\pc{} and 16\pc{} of
-the cases, so no chip is unusual: qubits seem to become bad independently of their neighbours.
-This also holds for stricter or looser thresholds (technical report); only on \marrakesh{} do a
-few of the very worst qubits sit side by side (such as qubits 82 and 83).
+We count the couplers joining two high-error qubits and compare with random placements
+(Figure~\ref{fig:clustering}): 5 pairs on \fez{} where chance gives 7.7, 10 against 8.1 on
+\kingston, 8 against 5.5 on \marrakesh. Random placements give as many or more in 93\pc, 27\pc{}
+and 16\pc{} of the cases: no chip is unusual, also with other thresholds (technical report).
 
-There is one hint of a pattern, but across chips rather than within one. Because the three chips
-share the same design, we can ask whether the same \emph{positions} tend to be bad. Pairs of chips
-share 27 high-error positions, where chance gives 19 on average (a 2\pc{} probability), and three
-positions (qubits 51, 83 and 113) are high-error on all three chips. Some positions of the design
-may be harder to operate well, but the effect is small next to the differences between individual
-devices.
+There is one hint of a pattern across chips. Since the chips share one design, we asked whether
+the same \emph{positions} tend to be bad: pairs of chips share 27 high-error positions where chance
+gives 19 (a 2\pc{} probability), and qubits 51, 83 and 113 are high-error on all three. Some
+positions may be harder to operate, but the effect is small.
 
 \paragraph{Answer to Q2} High-error qubits are distributed like random qubits on each chip. We find
 no evidence of physical clustering.
@@ -166,15 +151,12 @@ no evidence of physical clustering.
 % ----------------------------------------------------------------- 5
 \section{Q3 \,·\, Glitches are frequent, and everywhere}
 
-A glitch is a sudden jump of one qubit that is not shared by the rest of its chip.
-Figure~\ref{fig:example} shows how we detect them on one qubit. We first divide each value by
-the chip median of the same snapshot, so that a change of the whole chip, like the one in May,
-cancels out. We then compare the result with its own recent past, the median of the previous
-14 snapshots (about four days), which gives an \emph{expected value}. A snapshot is a glitch if it
-is very far from the expected value compared with the qubit's usual noise (more than five robust
-standard deviations) \emph{and} the change is large in absolute terms: more than 30\pc{} for
-\Tone{} and \Ttwo, or a factor of two up or down for the readout error, whose values span
-several orders of magnitude.
+A glitch is a sudden jump of one qubit not shared by the rest of its chip
+(Figure~\ref{fig:example}). We divide each value by the chip median of the same snapshot, so that
+whole-chip changes cancel out, and compare it with an \emph{expected value}: the median of the
+previous 14 snapshots (about four days). A glitch is a snapshot more than five robust standard
+deviations from the expected value \emph{and} with a large change: over 30\pc{} for \Tone{} and
+\Ttwo, or a factor of two for the readout error, whose values span orders of magnitude.
 
 \begin{figure}[htb]
 \centering
@@ -197,8 +179,7 @@ always bad news.}
 
 Over six months we find 11,122 glitches: 3,177 in \Tone, 3,390 in \Ttwo{} and 4,555 in readout
 error. That is roughly one glitch per qubit and month for \Tone{} and \Ttwo, and 1.3--2.0 for the
-readout error (Figure~\ref{fig:rates}); counting all three metrics, about four glitches per qubit
-per month. \Tone{} and \Ttwo{} glitches go both ways (54--57\pc{} are drops). Readout-error
+readout error (Figure~\ref{fig:rates}): about four in total. \Tone{} and \Ttwo{} glitches go both ways (54--57\pc{} are drops). Readout-error
 glitches are different: 89\pc{} are sudden increases, often to 30--50\pc{} for a single snapshot,
 as in Figure~\ref{fig:example}.
 
@@ -211,34 +192,60 @@ the six months, all metrics and chips.}
 \label{fig:whenwho}
 \end{figure}
 
-Glitches are not the problem of a few bad qubits (Figure~\ref{fig:whenwho}, right). Every one of
-the 468 qubits glitched at least once, the median qubit 23 times, and the 10\pc{} most affected
-qubits account for only 16\pc{} of all glitches. In time, glitches are mostly spread out: on a
-typical day 16--20 qubits of a chip glitch. But on 14~May, the day of the chip-wide drop, 92
-qubits of \fez, 83 of \kingston{} and 114 of \marrakesh{} glitched on the same day. Dividing by
-the chip median removes the common shift, but not the fact that qubits reacted differently to it.
-Simultaneous jumps on three separate machines point to a system-level cause, such as a change in
-the calibration procedure, rather than to the qubits themselves.
+Glitches are not the problem of a few bad qubits (Figure~\ref{fig:whenwho}, right). Every qubit
+glitched at least once, the median qubit 23 times, and the 10\pc{} most affected qubits account
+for only 16\pc{} of all glitches. On a typical day 16--20 qubits of a chip glitch. But on 14~May,
+92 qubits of \fez, 83 of \kingston{} and 114 of \marrakesh{} glitched. On \fez{} and \kingston{}
+almost all qubits dropped together, but by different amounts; on \marrakesh{} they moved
+strongly in both directions, so its chip median hardly changed (Figure~\ref{fig:timeline}).
+Simultaneous jumps on three machines point to a system-level cause, such as a change in the
+calibration procedure.
 
-\paragraph{Answer to Q3} With our definition, a qubit experiences a glitch about once a month in
-each of \Tone, \Ttwo{} and readout error. Glitches affect all qubits, are mostly isolated in time,
-and readout glitches are nearly always harmful.
+\paragraph{Answer to Q3} A qubit glitches about once a month in each of \Tone, \Ttwo{} and readout
+error. Glitches affect all qubits, are mostly isolated in time, and readout glitches are nearly
+always harmful.
 
 % ----------------------------------------------------------------- 6
+\section{Putting it together: are there types of qubits?}
+
+To see the whole picture, we describe each qubit by seven numbers: its typical \Tone, \Ttwo{} and
+readout error, how much each varies from day to day, and its number of glitches. A principal
+component analysis (PCA) compresses them into two, and k-means clustering groups the qubits
+(Figure~\ref{fig:profiles}).
+
+\begin{figure}[htb]
+\centering
+\includegraphics{fig8_profiles}
+\caption{\textbf{Qubits form one continuous cloud.} (a) Each dot is a qubit, placed by the first
+two principal components of its seven features (standardised within its chip). Red: the smallest
+of the three k-means groups. (b) Silhouette score of k-means, for the real qubits and for 20
+simulated clouds with the same spread but no clusters (grey: their range).}
+\label{fig:profiles}
+\end{figure}
+
+The first component (29\pc{} of the variation) measures instability: variability and glitches.
+The second (22\pc) measures quality: long \Tone{} and \Ttwo, low readout error. Being good and
+being stable are almost unrelated: a qubit's typical \Tone{} is uncorrelated with its number of
+glitches ($r=0.01$).
+
+k-means finds no clear types. The silhouette score, which measures how well separated the groups
+are, stays below 0.2 for every number of groups, only slightly above a cloud without clusters.
+The one distinct group (with three clusters) is 19 erratic qubits whose readout error varies
+almost three times more than usual and that glitch 1.5 times as often, on all three chips; qubit
+51 of \fez{} (Figure~\ref{fig:example}) is one of them.
+
+% ----------------------------------------------------------------- 7
 \section{What it means, and what we cannot say}
 
 For a user, calibration data is best read as a \emph{ranking}: the best qubits of a chip are
-likely to remain among the best for months, even though their individual values move by about
-15\pc{} a day and occasionally jump. Bad qubits are scattered, so a good region of a chip cannot
-simply be chosen by eye. And since every qubit glitches, the latest calibration should be checked
-before running a program, especially its readout error.
+likely to remain among the best for months, even though their values move by about 15\pc{} a day.
+Bad qubits are scattered, so a good region cannot be chosen by eye, and since every qubit
+glitches, the latest readout error should be checked before running a program.
 
-Our results have limits. Snapshots are six hours apart, so shorter events are invisible, and the
-same calibration is often published several times. The glitch thresholds are our own choices:
-the number of glitches roughly doubles or halves when the thresholds or the length of the
-reference window are changed, although the conclusions above do not (technical report). Finally,
-the data shows \emph{when} things change, not \emph{why}; whether the event of 14~May came from
-maintenance, a software update or the hardware itself cannot be decided from it.
+Our results have limits. Snapshots are six hours apart, so shorter events are invisible. The
+glitch thresholds are our own choices: the number of glitches roughly doubles or halves when they
+change, although the conclusions do not (technical report). Finally, the data shows \emph{when}
+things change, not \emph{why}: the cause of the event of 14~May cannot be decided from it.
 
 \vfill
 \noindent\begin{minipage}{\linewidth}\sffamily\footnotesize\color{ink2}\raggedright

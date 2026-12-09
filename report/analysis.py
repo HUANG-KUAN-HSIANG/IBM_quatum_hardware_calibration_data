@@ -233,3 +233,58 @@ def glitch_rates(ev, df):
 def qubits_glitching_per_day(ev):
     days = ev.assign(day=ev.snapshot_time.dt.floor("D"))
     return days.groupby(["backend", "day"]).qubit.nunique().rename("n_qubits").reset_index()
+
+
+# ----------------------------- qubit profiles (PCA + k-means) -----------------
+PROFILE_LABELS = {
+    "level_T1": "T1 level", "level_T2": "T2 level", "level_readout_error": "readout-error level",
+    "var_T1": "T1 variability", "var_T2": "T2 variability",
+    "var_readout_error": "readout-error variability", "glitches": "glitch count",
+}
+PROFILE_K = range(2, 9)
+
+
+def qubit_profiles(d, ev):
+    """One row per qubit, 7 features describing how good and how stable it is:
+    level = median of log10(daily value); variability = std of log10(daily value)
+    (a relative measure, like the CV); glitches = number of glitch events (Q3).
+    Qubits without T1/T2 data are dropped (kingston qubit 146)."""
+    logd = d.assign(**{m: np.log10(d[m].where(d[m] > 0)) for m in METRICS})
+    g = logd.groupby(["backend", "qubit"])[METRICS]
+    f = pd.concat([g.median().add_prefix("level_"), g.std().add_prefix("var_")], axis=1)
+    f["glitches"] = ev.groupby(["backend", "qubit"]).size().reindex(f.index).fillna(0)
+    return f[list(PROFILE_LABELS)].dropna()
+
+
+def standardise_within_chip(f):
+    """z-score every feature within each backend, so that differences between the
+    chips (e.g. the longer T1 of kingston) do not dominate the profiles."""
+    return f.groupby(level="backend").transform(lambda c: (c - c.mean()) / c.std())
+
+
+def profile_pca(z):
+    from sklearn.decomposition import PCA
+    p = PCA().fit(z.values)
+    scores = pd.DataFrame(p.transform(z.values)[:, :2], index=z.index, columns=["PC1", "PC2"])
+    loadings = pd.DataFrame(p.components_[:2].T, index=z.columns, columns=["PC1", "PC2"])
+    return scores, loadings, p.explained_variance_ratio_
+
+
+def kmeans_scan(z, ks=PROFILE_K, n_null=20, seed=0):
+    """Silhouette score of k-means for every k, on the real profiles and on n_null
+    'cluster-free' data sets: Gaussian clouds with the same size and the same
+    covariance as the real data. Real clusters would score clearly above the null."""
+    from sklearn.cluster import KMeans
+    from sklearn.metrics import silhouette_score
+    x = z.values
+    rng = np.random.default_rng(seed)
+    nulls = [rng.multivariate_normal(np.zeros(x.shape[1]), np.cov(x.T), len(x)) for _ in range(n_null)]
+    rows, labels = [], {}
+    for k in ks:
+        km = KMeans(k, n_init=20, random_state=seed).fit(x)
+        labels[k] = pd.Series(km.labels_, index=z.index)
+        null = [silhouette_score(n, KMeans(k, n_init=5, random_state=seed).fit(n).labels_) for n in nulls]
+        rows.append(dict(k=k, silhouette=silhouette_score(x, km.labels_),
+                         null_mean=np.mean(null), null_max=np.max(null),
+                         sizes=sorted(np.bincount(km.labels_).tolist(), reverse=True)))
+    return pd.DataFrame(rows), labels

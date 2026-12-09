@@ -2,10 +2,10 @@
 
 | File | What it is |
 |---|---|
-| `visual_report.pdf` | The visual report (6 pages, about 2,100 words of text and captions) |
-| `technical_report.pdf` | The technical report: data preparation, methods, parameter choices, sensitivity analysis, implementation (7 pages) |
-| `analysis.py` | All computations behind both reports (stability, clustering test, glitch detection) |
-| `make_figures.py` | Draws every figure (`figures/`), writes the tables of the technical report (`tables/`) and every number quoted in the text (`key_numbers.txt`) |
+| `visual_report.pdf` | The visual report (6 pages, about 1,950 words of text and captions; 2,441 including the text inside the figures) |
+| `technical_report.pdf` | The technical report: data preparation, methods, parameter choices, sensitivity analysis, qubit profiles (PCA and k-means), implementation (9 pages) |
+| `analysis.py` | All computations behind both reports (stability, clustering test, glitch detection, PCA and k-means of qubit profiles) |
+| `make_figures.py` | Draws every figure (`figures/`, 8 figures), writes the tables of the technical report (`tables/`) and every number quoted in the text (`key_numbers.txt`) |
 | `visual_report.tex`, `technical_report.tex`, `style.tex` | LaTeX sources; `style.tex` is the shared layout |
 | `build.sh` | Rebuilds the figures, the tables and both PDFs |
 
