@@ -6,3 +6,4 @@
    scipy
    qiskit-ibm-runtime
    dash
+   scikit-learn

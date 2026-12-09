@@ -65,6 +65,14 @@ glitches_per_qubit_min: 1
 glitches_per_qubit_max: 53
 qubits_without_glitch: 0
 top10pct_share: 0.1605
+profile_n_qubits: 467
+profile_pca_var: [0.286, 0.221, 0.141, 0.115]
+profile_best_k: 3
+profile_silhouette: {2: 0.172, 3: 0.195, 4: 0.183, 5: 0.184, 6: 0.142, 7: 0.16, 8: 0.143}
+profile_null_max: {2: 0.172, 3: 0.154, 4: 0.141, 5: 0.135, 6: 0.134, 7: 0.126, 8: 0.127}
+profile_cluster_sizes: {2: [268, 199], 3: [276, 172, 19], 4: [248, 175, 38, 6], 5: [208, 157, 59, 37, 6], 6: [152, 144, 95, 55, 17, 4], 7: [164, 118, 103, 56, 13, 11, 2], 8: [119, 118, 84, 76, 52, 9, 5, 4]}
+profile_small_group: ['fez 103', 'fez 11', 'fez 126', 'fez 17', 'fez 49', 'fez 5', 'fez 51', 'kingston 1', 'kingston 120', 'kingston 121', 'kingston 16', 'kingston 80', 'kingston 82', 'kingston 87', 'kingston 96', 'marrakesh 108', 'marrakesh 29', 'marrakesh 37', 'marrakesh 94']
+profile_small_vs_rest_median: {'level_T1': {'rest': 2.245, 'small': 2.133}, 'level_T2': {'rest': 2.052, 'small': 1.954}, 'level_readout_error': {'rest': -2.033, 'small': -1.727}, 'var_T1': {'rest': 0.124, 'small': 0.156}, 'var_T2': {'rest': 0.128, 'small': 0.184}, 'var_readout_error': {'rest': 0.163, 'small': 0.438}, 'glitches': {'rest': 23.0, 'small': 36.0}}
 glitch_counts: {'T1': 3177, 'T2': 3390, 'readout_error': 4555}
 glitch_share_worse: {'T1': 0.573, 'T2': 0.54, 'readout_error': 0.892}
 cv_range_T1: (0.2347, 0.2714)
