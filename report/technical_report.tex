@@ -1,0 +1,382 @@
+\documentclass[11pt]{article}
+\newcommand{\shorttitle}{Technical report}
+\input{style}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,frame=none,
+        backgroundcolor=\color{boxbg},xleftmargin=6pt,framexleftmargin=6pt,aboveskip=6pt,belowskip=6pt}
+
+\begin{document}
+
+\begin{flushleft}
+{\sffamily\small\color{ink2} Technical report \quad·\quad Final project, Deliverable 3 \quad·\quad December 2026}\\[0.6em]
+{\sffamily\huge\bfseries\color{ink} Same design, different qubits}\\[0.35em]
+{\sffamily\Large\color{ink2} Data preparation, methods, parameter choices and implementation}\\[0.8em]
+{\sffamily\normalsize TME2 \quad Ilyes Raffaoui \quad·\quad Ze Hao \quad·\quad Kuan-Hsiang Huang}
+\end{flushleft}
+
+\begin{keybox}
+This document complements the visual report. It describes what the visual report leaves out:
+how the data was collected and cleaned, how each analysis is computed, why each parameter has
+the value it has, how sensitive the results are to these choices, and how to rebuild every
+figure from the repository. All numbers below are produced by \texttt{report/make\_figures.py}
+(tables in \texttt{report/tables/}, numbers in \texttt{report/key\_numbers.txt}).
+\end{keybox}
+
+\setcounter{tocdepth}{1}
+\tableofcontents
+\vspace{0.5em}
+
+% =====================================================================
+\section{Pipeline and repository}
+
+The project is a chain of Python scripts, run in order by \texttt{run.sh}:
+
+{\small
+\begin{tabularx}{\linewidth}{>{\ttfamily\raggedright}p{4.9cm} >{\raggedright\arraybackslash}X}
+\toprule
+\normalfont\textbf{Step} & \textbf{What it does} \\
+\midrule
+get\_ibm.py & Downloads the calibration history from IBM Quantum (needs an account) and writes
+              \texttt{ibm\_calibration\_history.csv}. The file is kept in the repository so that
+              everything else runs without an account. \\
+summarize\_ibm.py & Checks data quality, cleans the data
+              (\texttt{ibm\_summary/ibm\_calibration\_clean.csv}) and prints the summary
+              statistics for the three questions (\texttt{ibm\_summary/summary.txt}). With
+              \texttt{-{}-fetch-coupling} it also downloads the qubit connections
+              (\texttt{coupling\_map.csv}). \\
+plot\_ibm.py & Exploratory static figures (chip maps, distributions, heatmaps, correlations). \\
+prepare\_dashboard\_data.py,\newline dashboard.py & Small pre-computed files and the interactive Dash
+              dashboard (Overview $\rightarrow$ Backend $\rightarrow$ Qubit). \\
+report/make\_figures.py & All figures of the visual report, the tables of this report and
+              \texttt{key\_numbers.txt}. The computations are in \texttt{report/analysis.py}. \\
+\bottomrule
+\end{tabularx}\par}
+
+\paragraph{Rebuilding the reports} From the repository root:
+\begin{lstlisting}
+./run.sh setup                         # virtual environment + packages
+./run.sh analyze                       # cleaning + ibm_summary/
+.venv/bin/python report/make_figures.py
+cd report && latexmk -pdf visual_report.tex technical_report.tex
+\end{lstlisting}
+\texttt{make\_figures.py} runs in about 25 seconds. Permutation tests use fixed random seeds, so
+every number is reproducible exactly. Software used: Python 3.13, pandas 3.0, NumPy 2.5,
+SciPy 1.18, Matplotlib 3.11, NetworkX 3.7, Dash 4.5, \TeX{} Live 2023.
+
+% =====================================================================
+\section{Data acquisition}
+
+IBM publishes the calibration of each machine as a ``backend properties'' object, with a
+time stamp (\texttt{last\_update\_date}) and, per qubit, \Tone, \Ttwo, readout error, the two
+measurement-error probabilities $P(0\,|\,1)$ and $P(1\,|\,0)$, readout length and (sometimes)
+initialisation error. For \fez, \kingston{} and \marrakesh, \texttt{get\_ibm.py} asks for the
+properties that were active at every 6-hour time step over the last 180 days, using
+\texttt{backend.properties(datetime=t)} of \texttt{qiskit-ibm-runtime}, and keeps each pair
+(backend, \texttt{last\_update\_date}) only once. Two consequences follow:
+\begin{itemize}
+\item \textbf{Nothing faster than six hours is visible.} If IBM published two calibrations
+      between two queries, only the later one is stored.
+\item \textbf{A snapshot is not a new measurement of every quantity.} A new
+      \texttt{last\_update\_date} appears whenever \emph{any} property is updated. In practice
+      the readout error is re-measured about three times a day, but \Tone{} and \Ttwo{} only
+      about once a day (0.86 and 0.90 new values per qubit and day): 76\pc{} of the \Tone{}
+      values and 75\pc{} of the \Ttwo{} values are identical to the previous snapshot of the same
+      qubit, against 16\pc{} for the readout error. This matters for the glitch detection
+      (Section~\ref{sec:q3}).
+\end{itemize}
+The coupling map (which qubit is connected to which) was downloaded once, with the option
+\texttt{-{}-fetch-coupling} of \texttt{summarize\_ibm.py}. The three chips have the same 176 couplers; the
+file lists each coupler in both directions, and all analyses use each coupler once.
+
+% =====================================================================
+\section{Data quality and cleaning}
+
+The raw file has 305,292 rows (one per backend, snapshot and qubit) and 17 columns: 649, 673
+and 635 snapshots of 156 qubits for \fez, \kingston{} and \marrakesh, from 31~March to
+27~September 2026. Checks and cleaning steps (\texttt{summarize\_ibm.py}, sections 1--2 of
+\texttt{summary.txt}):
+\begin{itemize}
+\item \textbf{Time stamps and duplicates.} All time stamps parse; no row is duplicated
+      (same backend, snapshot and qubit) and no snapshot with missing qubits.
+\item \textbf{Units.} \Tone{} and \Ttwo{} are converted to microseconds using their unit
+      columns; the unit columns are then dropped.
+\item \textbf{Missing values.} \Tone{} 0.29\pc, \Ttwo{} 0.46\pc{}, initialisation error
+      77\pc. The initialisation error is therefore not used. Missing \Tone{}/\Ttwo{} values are
+      simply skipped by every computation.
+\item \textbf{Physically impossible values.} $\Tone\le 0$ or $\Ttwo\le 0$ and error rates outside
+      $[0,1]$ would be set to missing; none occur. \Ttwo{} cannot exceed $2\,\Tone$; 1,005 rows
+      (0.3\pc) violate this. They are kept but flagged, because the two quantities are measured
+      separately and at different times, so a small violation usually reflects measurement
+      noise rather than a wrong row.
+\item \textbf{Gaps.} The median spacing between snapshots is 6 hours. There are 3--7 gaps longer
+      than 1.5 days per backend, the longest (3.4--4.9 days) at the start of April on all three
+      machines. Time series are drawn with breaks over gaps; daily statistics simply have no
+      value for these days.
+\item \textbf{Broken qubits.} Some qubits have readout errors of 30--50\pc{} for long periods
+      (essentially a coin toss) or \Tone{} values of a few microseconds. They are real
+      calibration results, not data errors, so they are kept; methods based on medians and MADs
+      are used so that they do not dominate the statistics.
+\end{itemize}
+
+\paragraph{Readout error on a log scale} Readout errors range from about 0.3\pc{} to 50\pc{},
+and they change multiplicatively (a qubit going from 1\pc{} to 2\pc{} has changed as much as
+one going from 10\pc{} to 20\pc). All averages of readout error across qubits, all colour
+scales and the glitch test therefore work on $\log_{10}$ of the readout error. \Tone{} and
+\Ttwo{} are shown on log axes when qubits are compared (they span a factor 30) and on linear
+axes in time series.
+
+% =====================================================================
+\section{\texorpdfstring{Q1 --- stability of \Tone{} and \Ttwo}{Q1 --- stability of T1 and T2}}
+
+\paragraph{Windows} For each backend, the windows are the last 30, 60, 90 and 180 days before the
+last snapshot. In each window and for each qubit with at least three values, the coefficient of
+variation is $\mathrm{CV}=s/\bar x$ over all its snapshots; the median over the qubits is
+reported (Table~\ref{tab:cv}). The CV is scale-free, which allows comparing chips with different
+\Tone{} levels. Because snapshots are roughly evenly spaced, using all snapshots (including
+repeated values) approximately weights each calibration by how long it was active, which is
+what a user experiences.
+
+\begin{table}[htb]
+\centering\small
+\input{tables/tab_cv_windows}
+\caption{Median coefficient of variation of the qubits, by window length.}
+\label{tab:cv}
+\end{table}
+
+The CV hardly grows with the window: most of the variability is already present within 30 days.
+Over the whole period, the median absolute day-to-day change of a qubit's daily median is
+13--16\pc{} for \Tone, 11--21\pc{} for \Ttwo{} and 13--25\pc{} for the readout error (range over
+the three chips). \texttt{summary.txt} also reports this per window, with the linear trend of the
+chip's daily median in percent per 30 days.
+
+\paragraph{Daily values} Figures 2 and 3 of the visual report and the variance split use one
+value per qubit and day, the median of that day's snapshots. The median is robust to a single
+bad snapshot and puts each day on an equal footing whatever the number of snapshots.
+
+\paragraph{Variance split (Figure 3a)} For each backend and metric, let $y_{qd}$ be $\log_{10}$
+of the daily value of qubit $q$ on day $d$. We report $\mathrm{Var}(\bar y_{q\cdot})/\mathrm{Var}(y)$
+(share explained by the qubit), $\mathrm{Var}(\bar y_{\cdot d})/\mathrm{Var}(y)$ (share explained
+by the day, i.e.\ by changes of the whole chip) and the remainder (a qubit changing on its own),
+where the variances of the group means are taken over all rows. In a complete panel these are
+exactly the shares of a two-way analysis of variance; our panel is almost complete (few missing
+days and values), so the shares add up to 1 up to a negligible covariance term. The log scale
+makes the split independent of the units and stops a few very large values from dominating.
+
+\paragraph{Rank persistence (Figure 3b)} Each qubit gets one value per calendar week (median of
+its snapshots). For a lag of $L$ weeks we compute the Spearman correlation between the values of
+all qubits of a chip in week $w$ and in week $w+L$, for every $w$ where at least 50 qubits have
+both values, and average over $w$ and over the three chips. Spearman (correlation of ranks) is
+used because the question is whether the \emph{order} of the qubits is kept, and it is not
+driven by the few broken qubits.
+
+% =====================================================================
+\section{Q2 --- clustering of high-error qubits}
+
+\paragraph{High-error rule} For each qubit $q$ of a backend let $\bar e_q$ be its mean readout
+error over all snapshots. The median absolute deviation (MAD) of the 156 values is
+\[
+  \mathrm{MAD} = \operatorname*{median}_{q}\,\bigl|\bar e_q - \operatorname*{median}_{q'}\bar e_{q'}\bigr| ,
+\]
+used here unscaled (without the factor 1.4826 of Section~\ref{sec:q3}). Qubit $q$ is
+high-error, $h_q = 1$, if
+\[
+  \bar e_q > \operatorname*{median}_{q'}\bar e_{q'} + k\cdot\mathrm{MAD}, \qquad k = 3,
+\]
+and $h_q = 0$ otherwise. Median and MAD are used instead of mean and standard deviation
+because the few broken qubits (readout error 30--50\pc) would otherwise inflate the threshold.
+The thresholds are 2.6\pc, 2.1\pc{} and 3.5\pc, and 33, 34 and 28 qubits are flagged. Because
+the distribution of readout error is very skewed, the rule applied on the linear scale flags
+about a fifth of the qubits; we therefore also ran it on the log scale (below).
+
+\paragraph{Permutation test} Statistic: the number of couplers whose two qubits are both
+high-error,
+\[
+  N = \sum_{(i,j)\in E} h_i\,h_j ,
+\]
+where $E$ is the set of the 176 couplers of the chip, each counted once. Null hypothesis: the high-error qubits are placed at random among the 156 positions,
+with the coupling map fixed. We draw 10,000 random placements of the same number of high-error
+qubits and report the one-sided p-value $(1+\#\{\text{null}\ge\text{observed}\})/(1+10{,}000)$.
+This test uses the real heavy-hex graph, so it automatically accounts for the fact that some
+qubits have two neighbours and others three.
+
+\paragraph{Sensitivity} Table~\ref{tab:q2} repeats the test for $k=2,\dots,5$ on the linear and on
+the log scale. On \fez{} and \kingston{} no setting shows clustering. On \marrakesh, two of its
+eight settings give $p<0.05$, both driven by a handful of very bad qubits of which 82 and 83 are
+neighbours. With 24 tests, one or two values below 0.05 are expected by chance alone, so we
+report no clustering, with a weak hint on \marrakesh.
+
+\begin{table}[htb]
+\centering\small
+\input{tables/tab_q2_sensitivity}
+\caption{Clustering test for different high-error rules. Each cell: number of high-error qubits /
+adjacent high-error pairs / pairs expected by chance / p-value (5,000 permutations).}
+\label{tab:q2}
+\end{table}
+
+\paragraph{Threshold-free check} The binary rule throws away information, so we also computed
+the correlation of $\log_{10}$ mean readout error across the 176 couplers and compared it with
+random relabelings (Table~\ref{tab:nb}). It is weakly positive on \kingston{} and \marrakesh{}
+($r=0.12$ and $0.19$) and clearly negative on \fez{} ($r=-0.27$). The negative value is
+structural: on \fez, qubits with three couplers have about twice the readout error of qubits
+with two, and on the heavy-hex lattice qubits with three couplers are mostly connected to
+qubits with two, so neighbours tend to differ. A weak positive correlation is compatible with
+the main conclusion: there is no strong local clustering of bad qubits.
+
+\begin{table}[htb]
+\centering\small
+\input{tables/tab_q2_neighbour}
+\caption{Correlation of $\log_{10}$ mean readout error between coupled qubits (2,000
+permutations), and ratio of the geometric-mean readout error of qubits with three and with two
+couplers.}
+\label{tab:nb}
+\end{table}
+
+\paragraph{Same position on different chips} Because the three chips share one design, qubit $i$
+is at the same position on each. With $H_A$ the set of high-error positions of chip $A$, the statistic is
+the number of positions that are high-error on both chips of a pair, summed over the three pairs:
+\[
+  O = |H_{\textrm{fez}}\cap H_{\textrm{kingston}}| + |H_{\textrm{fez}}\cap H_{\textrm{marrakesh}}|
+      + |H_{\textrm{kingston}}\cap H_{\textrm{marrakesh}}|
+\]
+(observed $O=27$). Null: each chip's high-error set is
+drawn at random with its own size (10,000 times; mean 19.2, $p=0.023$). Positions 51, 83 and 113
+are high-error on all three chips.
+
+\paragraph{Chip layout} The maps place the qubits on the heavy-hex lattice using only the coupling
+map (\texttt{chip\_layout} in \texttt{plot\_ibm.py}): rows are runs of consecutively numbered,
+connected qubits, and each remaining ``bridge'' qubit is placed between the two row qubits it
+connects. This reproduces the physical layout and is shared by the dashboard.
+
+% =====================================================================
+\section{Q3 --- glitch detection}
+\label{sec:q3}
+
+\subsection{Definition}
+
+For each metric $m\in\{\Tone,\Ttwo,\text{readout error}\}$ and each backend:
+\begin{enumerate}[leftmargin=1.6em]
+\item \textbf{Chip ratio.} $r_{q,t} = x_{q,t} / \mathrm{median}_{q'}\,x_{q',t}$, the value of
+      qubit $q$ at snapshot $t$ divided by the median of all qubits of the chip at the same
+      snapshot. For the readout error, $s_{q,t}=\log_{10} r_{q,t}$, otherwise $s_{q,t}=r_{q,t}$.
+\item \textbf{Expected value.} $b_{q,t}$ = median of $s_{q,t-14},\dots,s_{q,t-1}$ (the previous
+      14 snapshots of the same qubit; at least 7 required). The expected value shown in the
+      figures is $b_{q,t}$ (or $10^{b_{q,t}}$) times the chip median at $t$.
+\item \textbf{Noise scale.} $\sigma_{q,t} = 1.4826\cdot\mathrm{median}_{u=t-13,\dots,t}
+      |s_{q,u-1}-b_{q,u}|$: the typical deviation of the qubit's recent values from their own
+      rolling median, with a floor of 2\pc{} of $b_{q,t}$ (readout: $\log_{10}1.02$).
+\item \textbf{Test.} Snapshot $t$ is flagged if $|s_{q,t}-b_{q,t}|/\sigma_{q,t}>5$ \emph{and}
+      the change is large: $|s_{q,t}-b_{q,t}|/b_{q,t}>30\pc$ for \Tone{} and \Ttwo, or
+      $|s_{q,t}-b_{q,t}|>\log_{10}2$ (a factor of two up or down) for the readout error.
+\item \textbf{One event per calibration.} When the same value is flagged in consecutive
+      snapshots (the same calibration published again), it is counted once.
+\item \textbf{Direction.} A glitch is ``worse'' if \Tone/\Ttwo{} went down or the readout error
+      went up.
+\end{enumerate}
+This is the definition of \texttt{summarize\_ibm.py} and \texttt{prepare\_dashboard\_data.py} on
+the main branch. \texttt{report/analysis.py} implements it in vectorised form, and we checked
+that both versions give exactly the same events for every qubit and metric.
+
+\subsection{Why these choices}
+
+\begin{itemize}
+\item \textbf{Chip ratio.} Without it, a change of the whole chip (14--15~May) would be counted
+      as a glitch of every qubit. The median is used because it is not moved by a few qubits
+      glitching at the same time.
+\item \textbf{Rolling median of the past only.} The expected value must not contain the value
+      being tested, and the median ignores earlier glitches in the window. Fourteen snapshots
+      (about four days) is long enough to give a stable median and short enough to follow slow
+      drifts, so that drifts are not called glitches.
+\item \textbf{Robust z-score.} The scale is the qubit's own recent noise (median absolute
+      deviation, scaled by 1.4826 to match a standard deviation for normal data). A noisy qubit
+      therefore needs a larger jump to be flagged than a quiet one. The 2\pc{} floor prevents
+      division by (almost) zero when the window contains only repeated values.
+\item \textbf{Two conditions.} The z-score alone would flag tiny changes of very quiet qubits;
+      the size condition alone would flag the normal ups and downs of noisy ones. Requiring both
+      keeps changes that are unusual \emph{and} large enough to matter.
+\item \textbf{Factor of two for the readout error.} A percentage change is asymmetric
+      (1\pc{}$\to$2\pc{} is $+100\pc$, 2\pc{}$\to$1\pc{} is $-50\pc$) and readout errors change by
+      factors. On the log scale, a factor of two in either direction is the same distance
+      ($\log_{10}2\approx0.301$), and the z-score is computed on the same scale.
+\end{itemize}
+
+\subsection{Known weaknesses}
+
+\begin{itemize}
+\item \textbf{Few independent values in the window.} \Tone{} and \Ttwo{} are re-measured about
+      once a day, so the 14 snapshots contain only 3--4 distinct calibrations. The median and
+      MAD then rest on few values, and repeated values make the MAD small (the floor and the
+      high threshold $z>5$ compensate).
+\item \textbf{Sustained changes are counted several times.} A qubit that stays high for several
+      days produces a flag for each new calibration until the rolling median catches up, and the
+      return to normal can be flagged as well. We therefore report the counts as ``sudden
+      changes'', not as independent incidents.
+\item \textbf{Chip-wide events are not fully removed.} When the whole chip changes, qubits do not
+      all change by the same factor, so many qubits are flagged on such days (14~May).
+\end{itemize}
+A refinement that addresses the first two points (detection on distinct calibrations only,
+separating short ``spikes'' from lasting ``level shifts'' and counting a level shift once) was
+explored during the project. We kept the simpler definition above for the report because it is
+easier to explain and its weaknesses are documented here.
+
+\subsection{Sensitivity analysis}
+
+Table~\ref{tab:q3} changes one parameter at a time. The counts depend on the parameters, most
+strongly on the window length (a 7-snapshot window more than doubles them, a 28-snapshot window
+removes about a third), which is why the visual report gives rates with the caveat that they
+depend on the definition. The qualitative findings hold in every setting: rates of the same order
+for the three chips (\marrakesh{} always highest), readout-error glitches overwhelmingly ``worse''
+(81--94\pc), and glitches on every qubit (except one qubit with the factor-3 rule). The peak of
+14--16~May is the busiest day of every chip in every setting except the 7-snapshot window, where
+single days in July (\fez) and September (\kingston) reach similar counts.
+
+\begin{table}[htb]
+\centering\small
+\input{tables/tab_q3_sensitivity}
+\caption{Number of glitches over six months (three chips) when one parameter is changed. ``per
+qubit-month'': all three metrics together. ``readout worse'': share of readout-error glitches
+that are increases.}
+\label{tab:q3}
+\end{table}
+
+\subsection{Rates}
+
+Rates are the number of glitches divided by the number of qubits (156) and by the length of the
+observation period of the backend (180 days), times 30. The visual report's Figure~7 counts,
+per day, the qubits with at least one glitch of any metric.
+
+% =====================================================================
+\section{Visual design}
+
+\begin{itemize}
+\item \textbf{Colours.} Each backend has one colour throughout the report, the dashboard and the
+      README (blue, orange and green). The three colours were checked to stay distinguishable
+      for the common types of colour blindness, and each is always accompanied by a label.
+      Red is reserved for ``bad'' (high-error qubits, glitches that make a qubit worse).
+\item \textbf{Scales.} Log scales wherever values span orders of magnitude, with plain numbers
+      on the ticks. Medians and percentiles instead of means because of the broken qubits.
+\item \textbf{Text.} Every figure caption starts with its main message; lines are labelled
+      directly at their end instead of with a legend when possible.
+\item \textbf{Dashboard.} The interactive dashboard (\texttt{dashboard.py}) lets the reader go from
+      the three chips to a single qubit. It reads daily medians per qubit (fast to load), while
+      glitches are detected on every snapshot; glitch markers can therefore lie above or below
+      the daily line, which the dashboard explains.
+\end{itemize}
+
+% =====================================================================
+\section{Limitations}
+
+\begin{itemize}
+\item Six months and three chips of one processor family. The results describe these machines in
+      this period, not quantum hardware in general.
+\item Six-hour sampling hides faster changes, and the calibration data itself is a summary
+      produced by IBM's own procedures, which may change over time.
+\item All thresholds (high-error $k=3$, glitch $z>5$, 30\pc, factor 2, 14 snapshots) are choices.
+      We documented their effect (Tables~\ref{tab:q2} and~\ref{tab:q3}) but they cannot be
+      validated against ground truth.
+\item Correlation is not cause: the data shows when changes happen, not why. The reasons for the
+      event of 14--15~May (maintenance, software, hardware) cannot be identified from it.
+\end{itemize}
+
+\end{document}
